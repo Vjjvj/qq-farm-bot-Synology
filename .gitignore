@@ -71,3 +71,7 @@ synology/out/
 
 # 上游 #183 起构建走 turbo，本地缓存目录
 .turbo/
+
+# 云端数据站密钥（绝不入库）
+secrets/
+cloud-data-auth.env

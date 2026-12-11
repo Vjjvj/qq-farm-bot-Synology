@@ -1,0 +1,8 @@
+/game-data.json
+  Cache-Control: no-cache
+/browse.json
+  Cache-Control: no-cache
+/data/*
+  Cache-Control: no-cache
+/icons/*
+  Cache-Control: public, max-age=3600

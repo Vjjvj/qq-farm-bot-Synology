@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { fnosIsUnknownCrop, fnosLandPlantName } from '@/utils/fnos-land-grid'
 import { gatewayPath } from '@/utils/gateway'
 
 /**
  * 一块地的卡片。结构固定为：编号与土地类型 / 作物 / 名称 / 时间或主状态 / 进度 / 状态图标，
  * 每张卡片高度一致；操作统一在外层“选择土地”后批量进行，卡片本身不放按钮。
  * [fnos-fork] 例外：飞牛版通过 actions 插槽在卡片底部放单块施肥按钮。
+ * [fnos-fork] 外层 FnosLandGrid 固定 6 列 × 4 行、每格正方形。没有图标的作物（如新作物红薯）
+ * 不显示占位图，图片位直接收起只留文字；图片加载失败同样收起。
  */
 const props = withDefaults(defineProps<{
   land: any
@@ -47,7 +50,9 @@ const soil = computed(() => SOILS[level.value]!)
 
 const status = computed(() => String(land.value.status || ''))
 const isLocked = computed(() => status.value === 'locked' || land.value.unlocked === false)
-const isEmpty = computed(() => !isLocked.value && (status.value === 'empty' || !String(land.value.plantName || '').trim()))
+// [fnos-fork] 名称为空但有作物 id 时显示「未知作物 #id」，不当成空地
+const plantName = computed(() => fnosLandPlantName(land.value))
+const isEmpty = computed(() => !isLocked.value && (status.value === 'empty' || !plantName.value))
 const plantSize = computed(() => Math.max(1, Number(land.value.plantSize) || 1))
 // 合种副地：作物与状态都来自主地，只做弱化展示并指向主地。
 const isFollower = computed(() => !!land.value.occupiedByMaster && Number(land.value.masterLandId) > 0 && Number(land.value.masterLandId) !== Number(land.value.id))
@@ -110,6 +115,15 @@ const needs = computed(() => {
 })
 
 const failedMutantIcons = ref(new Set<string>())
+// 作物图加载失败（资源缺失）时收起图片位，只显示文字；换了作物再重新尝试。
+const failedSeedImage = ref('')
+const seedImageUrl = computed(() => {
+  const url = safeImage(String(land.value.seedImage || ''))
+  return url && url !== failedSeedImage.value ? url : ''
+})
+// [fnos-fork] 2026-12-09 没有作物图（含配置里查不到的未知作物）时显示中性占位图标，不再收起图片位。
+const showCrop = computed(() => true)
+const isUnknownCrop = computed(() => fnosIsUnknownCrop(plantName.value))
 
 const traits = computed(() => {
   if (isFollower.value || isLocked.value || isEmpty.value)
@@ -195,7 +209,7 @@ function activate() {
 const ariaLabel = computed(() => {
   const parts = [`第 ${land.value.id} 块地`, soil.value.name]
   if (!isEmpty.value && !isLocked.value)
-    parts.push(String(land.value.plantName || ''))
+    parts.push(plantName.value)
   if (stateTag.value)
     parts.push(stateTag.value.text)
   else if (Number(land.value.matureInSec) > 0)
@@ -245,15 +259,16 @@ const ariaLabel = computed(() => {
       </span>
     </header>
 
-    <div class="plot__crop">
+    <!-- [fnos-fork] 有作物图显示图；没有图（含未知作物）显示中性占位图标。图片只来自本机后端 /game-config -->
+    <div v-if="showCrop" class="plot__crop">
       <span v-if="isLocked" class="plot__placeholder i-carbon-locked" />
       <span v-else-if="isEmpty" class="plot__placeholder i-carbon-sprout" />
-      <img v-else-if="land.seedImage" :src="safeImage(land.seedImage)" alt="" loading="lazy" referrerpolicy="no-referrer">
-      <span v-else class="plot__placeholder i-carbon-sprout" />
+      <img v-else-if="seedImageUrl" :src="seedImageUrl" alt="" loading="lazy" referrerpolicy="no-referrer" @error="failedSeedImage = seedImageUrl">
+      <span v-else class="plot__placeholder" :class="isUnknownCrop ? 'i-carbon-help' : 'i-carbon-crop-growth'" data-testid="plot-crop-placeholder" />
     </div>
 
-    <div class="plot__name" :title="land.plantName">
-      {{ isLocked ? '—' : isEmpty ? '待种植' : land.plantName }}
+    <div class="plot__name" :title="plantName">
+      {{ isLocked ? '—' : isEmpty ? '待种植' : plantName }}
     </div>
 
     <div class="plot__time">
@@ -296,6 +311,10 @@ const ariaLabel = computed(() => {
   min-width: 0;
   flex-direction: column;
   align-items: center;
+  /* [fnos-fork] 正方形方块：最小高度 = 一列的宽度（FnosLandGrid 容器宽度减 5 个间距再除以 6），内容垂直居中。
+     不用 aspect-ratio：那样同一行里有施肥按钮的方块变高时，其他方块（如无图作物）不会跟着拉伸。 */
+  min-height: calc((100cqi - 5 * var(--fnos-land-gap, 10px)) / 6);
+  justify-content: center;
   padding: 8px 10px 9px;
   border: 1px solid var(--soil-line);
   border-radius: 14px;
@@ -675,6 +694,120 @@ const ariaLabel = computed(() => {
 }
 .dark .plot__bar {
   background: rgba(255, 255, 255, 0.08);
+}
+
+/* [fnos-fork] 6×4 方块在窄容器里整体缩小：字号、内边距随 FnosLandGrid 的容器宽度变小，始终不换列 */
+@container fnos-land-grid (max-width: 760px) {
+  .plot {
+    padding: 4px 5px;
+    border-radius: 10px;
+  }
+  .plot__top {
+    height: 16px;
+    gap: 2px;
+  }
+  .plot__soil {
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+  }
+  .plot__crop {
+    width: 32px;
+    height: 32px;
+  }
+  .plot__placeholder {
+    font-size: 18px;
+  }
+  .plot__name {
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 14px;
+  }
+  .plot__time {
+    height: 16px;
+    flex-wrap: wrap;
+  }
+  .plot__tags {
+    height: 16px;
+    margin-top: 3px;
+  }
+  .plot__need,
+  .plot__trait {
+    width: 15px;
+    height: 15px;
+  }
+}
+@container fnos-land-grid (max-width: 520px) {
+  .plot {
+    padding: 3px 2px;
+    border-radius: 8px;
+  }
+  .plot__top {
+    justify-content: center;
+  }
+  .plot__no {
+    font-size: 9px;
+  }
+  /* 太窄时土地类型只靠卡面底色区分，名字和时间优先 */
+  .plot__soil,
+  .plot__joint,
+  .plot__season,
+  .plot__countdown > span,
+  .plot__state > span {
+    display: none;
+  }
+  .plot__crop {
+    width: 22px;
+    height: 22px;
+    margin-top: 0;
+  }
+  .plot__placeholder {
+    font-size: 14px;
+  }
+  .plot__name {
+    font-size: 11px;
+    line-height: 13px;
+  }
+  .plot__countdown,
+  .plot__state {
+    font-size: 9px;
+    line-height: 14px;
+  }
+  .plot__state {
+    padding: 0 3px;
+  }
+  .plot__bar {
+    height: 3px;
+    margin-top: 2px;
+  }
+  .plot__tags {
+    height: 12px;
+    gap: 1px;
+    margin-top: 2px;
+  }
+  .plot__need,
+  .plot__trait {
+    width: 12px;
+    height: 12px;
+    font-size: 8px;
+  }
+  .plot__more {
+    height: 12px;
+    padding: 0 2px;
+    font-size: 8px;
+    line-height: 12px;
+  }
+  .plot__need > span,
+  .plot__trait > span,
+  .plot__trait > img {
+    width: 8px;
+    height: 8px;
+  }
+  .plot__check {
+    width: 14px;
+    height: 14px;
+    font-size: 9px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
