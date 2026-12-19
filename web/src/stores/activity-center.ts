@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import api from '@/api'
 
-export type ActivityTabKey = 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge'
-export type ActivityGameplayKey = 'stellar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge'
+export type ActivityTabKey = 'chuanshu' | 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge'
+export type ActivityGameplayKey = 'chuanshu' | 'stellar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge'
 export type ActivityVariant = 'blue' | 'violet' | 'gold' | 'green'
 export type ActivityRecord = Record<string, unknown>
 
@@ -309,7 +309,7 @@ export interface WeatherActivityDto {
     darkCloudBottle: ActivityItemDto
     lightningSense: ActivityItemDto & { effectPerItemPercent?: number, effectPercent?: number, passive?: boolean, active?: boolean }
   }
-  // The upstream layout calls these id/type. For the capture-verified local DTO,
+  // The original layout calls these id/type. For the capture-verified local DTO,
   // id is WeatherStatus.weather_type (field 1) and type is status (field 2).
   weather: { id: string, type: string, typeName: string | null, statusName: string, beginTime: number | null, endTime: number | null, active: boolean } | null
   friends: WeatherFriendDto[]
@@ -895,13 +895,13 @@ function normalizeSolarTerms(value: unknown): SolarTermsDto | null {
 export function normalizeActivityDirectory(value: unknown): ActivityDirectoryItemDto[] {
   return records(value).map((entry) => {
     const detailTarget = text(entry.detailTarget, entry.detail_target)
-    const normalizedDetailTarget = ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge'].includes(detailTarget)
+    const normalizedDetailTarget = ['chuanshu', 'travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge'].includes(detailTarget)
       ? detailTarget as ActivityTabKey
       : null
     const gameplayKey = text(entry.gameplayKey, entry.gameplay_key)
     const rawGameplayTargets = first(entry.gameplayTargets, entry.gameplay_targets)
     const gameplayTargets = Array.isArray(rawGameplayTargets)
-      ? rawGameplayTargets.map(value => text(value)).filter((value): value is ActivityTabKey => ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge'].includes(value))
+      ? rawGameplayTargets.map(value => text(value)).filter((value): value is ActivityTabKey => ['chuanshu', 'travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge'].includes(value))
       : []
     const id = text(entry.id, entry.activityId, entry.activity_id)
     const rawActivityIds = first(entry.activityIds, entry.activity_ids)
@@ -915,7 +915,9 @@ export function normalizeActivityDirectory(value: unknown): ActivityDirectoryIte
       startTime: toMilliseconds(first(entry.startTime, entry.start_time, entry.beginTime, entry.begin_time)),
       endTime: toMilliseconds(first(entry.endTime, entry.end_time)),
       instanceId: text(entry.instanceId, entry.instance_id) || null,
-      gameplayKey: gameplayKey === 'muge' || normalizedDetailTarget === 'muge'
+      gameplayKey: gameplayKey === 'chuanshu' || normalizedDetailTarget === 'chuanshu'
+        ? 'chuanshu' as const
+        : gameplayKey === 'muge' || normalizedDetailTarget === 'muge'
         ? 'muge' as const
         : gameplayKey === 'milk' || normalizedDetailTarget === 'milk'
           ? 'milk' as const
@@ -1246,8 +1248,8 @@ function normalizeWeather(value: unknown): WeatherActivityDto | null {
   const localInventory = records(raw.inventory)
   const localActivity = record(raw.activity)
   const localOwnWeather = record(first(raw.ownWeather, raw.own_weather))
-  // The capture-verified service exposes a richer DTO than the upstream view.
-  // Adapt it here so the upstream layout can be retained without changing the
+  // The capture-verified service exposes a richer DTO than the original view.
+  // Adapt it here so the original layout can be retained without changing the
   // verified field-107 collection and field-140 research operations.
   if (Array.isArray(raw.inventory) || Object.keys(localOwnWeather).length > 0) {
     const itemNames: Record<string, string> = {

@@ -616,7 +616,7 @@ function handleMessage(data: Buffer): void {
                     invalidateForecastForReply(meta.service_name, meta.method_name);
                     pending.callback(null, msg.body, meta);
                 }
-                
+
             }
         }
     } catch (err: any) {
@@ -665,7 +665,7 @@ function handleNotify(msg: any): void {
                         invalidateLandForecast();
                         networkEvents.emit('landsChanged', lands, hostGid);
                     } else {
-                        // [fnos-fork] 2026-11-17 好友农场的土地推送（只在人在该好友农场时收到）：交给好友时间表更新成熟时间
+                        // 2026-11-17 好友农场的土地推送（只在人在该好友农场时收到）：交给好友时间表更新成熟时间
                         networkEvents.emit('fnosFriendLandsChanged', { hostGid, lands });
                     }
                 }
@@ -680,6 +680,10 @@ function handleNotify(msg: any): void {
                 const hostGid = toNum(notify.host_gid);
                 if (hostGid === userState.gid || hostGid === 0) {
                     networkEvents.emit('farmSocialEventsChanged', notify.social_events || []);
+                } else if (hostGid > 0) {
+                    try {
+                        require('../services/friend-rabbit').rememberFriendSocialEvents(hostGid, notify.social_events || []);
+                    } catch {}
                 }
             } catch {}
             return;
@@ -722,6 +726,19 @@ function handleNotify(msg: any): void {
             const notify = types.RanchFacilitiesNotify.decode(eventBody);
             const hostGid = toNum(notify.host_gid);
             if (hostGid > 0 && hostGid === userState.gid) networkEvents.emit('ranchFacilitiesChanged', notify.facilities);
+            return;
+        }
+
+        // 每日社交道具使用计数。须放在 ItemNotify 之前，避免被宽匹配误伤。
+        if (type.includes('ItemUseDailyNotify')) {
+            try {
+                const notify = types.ItemUseDailyNotify.decode(eventBody);
+                require('../services/friend-rabbit').applyItemUseDailyNotify(notify);
+            } catch {}
+            return;
+        }
+
+        if (type.includes('CloseFriendIntimacyChangeNotify')) {
             return;
         }
 
@@ -907,7 +924,7 @@ function handleNotify(msg: any): void {
         // 图鉴奖励红点通知
         if (type.includes('IllustratedRewardRedDotNotifyV2')) {
             try {
-                // [fnos-fork] 带上解码后的红点（normal / premium / ranch），供图鉴奖励自动领取立即检查；解码失败仍按原样发事件
+                // 带上解码后的红点（normal / premium / ranch），供图鉴奖励自动领取立即检查；解码失败仍按原样发事件
                 let notify: any = null;
                 try { notify = types.IllustratedRewardRedDotNotifyV2 ? types.IllustratedRewardRedDotNotifyV2.decode(eventBody) : null; } catch { notify = null; }
                 networkEvents.emit('illustratedRewardRedDot', notify);
@@ -940,7 +957,7 @@ function handleNotify(msg: any): void {
                 const notify = types.SkinChangeNotify.decode(eventBody);
                 networkEvents.emit('skinChanged', notify);
             } catch {}
-            
+
         }
     } catch (e: any) {
         logWarn('推送', `解码失败: ${e.message}`);

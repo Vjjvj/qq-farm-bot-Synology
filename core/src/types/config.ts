@@ -20,6 +20,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   farm: boolean;
   farm_harvest_tiangong: boolean;
   farm_push: boolean;
+  farm_rabbit_click: boolean;
   land_upgrade: boolean;
   friend: boolean;
   friend_auto_accept: boolean;
@@ -27,6 +28,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_steal: boolean;
   friend_help: boolean;
   friend_bad: boolean;
+  friend_rabbit: boolean;
   friend_help_protect_dog_ignore_exp_limit: boolean;
   task: boolean;
   fertilizer_gift: boolean;
@@ -79,6 +81,8 @@ export interface AccountConfig {
   friendsListCacheTtlSec: number;
   friendBlacklist: number[];
   ranchFriendBlacklist: number[];
+  /** 自动放兔子的目标好友 GID；空数组表示所有符合条件的好友 */
+  friendRabbitTargetGids: number[];
   plantBlacklist: number[];
   stealDelaySeconds: number;
   plantOrderRandom: boolean;
@@ -101,26 +105,34 @@ export interface AccountConfig {
   autoAcceptHarvestStealEnabled: boolean;
   autoAcceptHarvestStealHarvest: number;
   autoAcceptHarvestStealSteal: number;
-  /** [fnos-fork] 大号/小号：本账号是否为小号及其大号（见 services/farm/fnos-alt-account.ts） */
+  /** 大号/小号：本账号是否为小号及其大号（见 services/farm/fnos-alt-account.ts） */
   fnosAltAccount?: {
     enabled: boolean;
     masterGid: number;
     masterName: string;
-    /** [fnos-fork] 成熟作物先留给大号偷（缺省视为 true）；关闭时小号正常收获，timeoutMinutes 不生效 */
+    /** 成熟作物先留给大号偷（缺省视为 true）；关闭时小号正常收获，timeoutMinutes 不生效 */
     holdForMaster?: boolean;
     timeoutMinutes: number;
-    /** [fnos-fork] 2026.10.21.3 大小号协作：不偷大号的菜 */
+    /** 2026.10.21.3 大小号协作：不偷大号的菜 */
     skipStealMaster?: boolean;
-    /** [fnos-fork] 2026.10.21.3 大小号协作：放草/放虫只对大号做 */
+    /** 2026.10.21.3 大小号协作：放草/放虫只对大号做 */
     badOnlyMaster?: boolean;
   };
-  /** [fnos-fork] 2026-10-28 图鉴奖励自动领取、自动完成图鉴（见 services/fnos-illustrated-auto.ts） */
+  /** 2026-10-28 图鉴奖励自动领取、自动完成图鉴（见 services/fnos-illustrated-auto.ts） */
   fnosIllustratedAuto?: {
     autoClaimRewards: boolean;
     autoComplete: boolean;
   };
+  /** 琼酿换万金自动领种子、酿造、升级与分享出售（见 services/fnos-qiongniang-activity.ts） */
+  fnosQiongniangAuto?: {
+    enabled: boolean;
+    /** 自动领取每日黑布林种子；旧配置缺省时跟随 enabled */
+    autoClaim?: boolean;
+    /** 自动酿造、升级并分享出售；旧配置缺省时跟随 enabled */
+    autoBrew?: boolean;
+  };
   /**
-   * [fnos-fork] 在线期间来偷菜的自动删除（键名沿用旧的 fnosStealRatio）。
+   * 在线期间来偷菜的自动删除（键名沿用旧的 fnosStealRatio）。
    * 2026-11-23 起偷收比阈值 / 忽略申请 / Bark / 筛选 / 自动删除已下架，旧字段读取时丢弃。
    * 见 services/friend/fnos-steal-ratio.ts。
    */
@@ -128,22 +140,29 @@ export interface AccountConfig {
     /** 缺省 false */
     autoDeleteOnlineStealer?: boolean;
   };
-  /** [fnos-fork] 2026-11-16 自己收菜优先 / 空闲时只保留心跳（见 services/fnos-quiet-priority.ts） */
+  /** 2026-11-16 自己收菜优先 / 空闲时只保留心跳（见 services/fnos-quiet-priority.ts） */
   fnosQuietPriority?: {
     ownHarvestFirst: boolean;
     mergeWindowSec: number;
     idleKeepaliveOnly: boolean;
     idleMinMinutes: number;
     idleMaxMinutes: number;
-    /** [fnos-fork] 2026-11-17 按时间表偷菜 / 好友扫描间隔（分钟）/ 自家提前秒数 */
+    /** 2026-11-17 按时间表偷菜 / 好友扫描间隔（分钟）/ 自家提前秒数 */
     timetableSteal?: boolean;
     friendScanMinutes?: number;
     ownLeadSec?: number;
   };
-  /** [fnos-fork] 2026-11-16 牧场增强：小号等大号、图鉴、好友牧场帮生产/加牧草（见 services/ranch/fnos-ranch.ts） */
+  /** 2026-11-16 牧场增强：小号等大号、图鉴、好友牧场帮生产/加牧草（见 services/ranch/fnos-ranch.ts） */
   fnosRanch?: import('../services/ranch/fnos-ranch').FnosRanchConfig;
-  /** [fnos-fork] 2026-11-16 农场最后 X 块地只种牧草（见 services/farm/fnos-grass-lands.ts） */
+  /** 2026-11-16 农场最后 X 块地只种牧草（见 services/farm/fnos-grass-lands.ts） */
   fnosGrassLands?: import('../services/farm/fnos-grass-lands').FnosGrassLandsConfig;
+  /**
+   * 2026-12-10 节令日历（农场「设置 → 自动控制」）。
+   * 未保存过时不写这个字段，调度回退到 fnosRanch 里的旧开关。
+   */
+  fnosSolar?: import('../services/fnos-solar-auto').FnosSolarConfig;
+  /** 川蜀纪行：自动领取初始道具、放置物品旅行、领取通行证。缺省 true */
+  travelAuto?: boolean;
 }
 
 export interface OfflineReminderChannel {
@@ -164,8 +183,10 @@ export interface OfflineReminder {
   title: string;
   msg: string;
   offlineDeleteSec: number;
-  /** [fnos-fork] Bark 渠道下线提醒使用重要警告（level=critical，静音/勿扰也响铃）；缺省视为开启 */
+  /** Bark 渠道下线提醒使用重要警告（level=critical，静音/勿扰也响铃）；缺省视为开启 */
   barkCritical: boolean;
+  /** 发现对照表不认识的作物/种子时用已配置的 Bark 通知；缺省视为开启 */
+  unknownCropBark: boolean;
 }
 
 export interface UIConfig {

@@ -42,6 +42,7 @@ export interface AutomationConfig {
   farm?: boolean
   farm_harvest_tiangong?: boolean
   farm_push?: boolean
+  farm_rabbit_click?: boolean
   land_upgrade?: boolean
   friend?: boolean
   friend_auto_accept?: boolean
@@ -54,6 +55,7 @@ export interface AutomationConfig {
   friend_steal?: boolean
   friend_help?: boolean
   friend_bad?: boolean
+  friend_rabbit?: boolean
   friend_help_exp_limit?: boolean
   friend_help_protect_dog_ignore_exp_limit?: boolean
   fertilizer_gift?: boolean
@@ -143,8 +145,10 @@ export interface OfflineConfig {
   title: string
   msg: string
   offlineDeleteSec: number
-  /** [fnos-fork] Bark 下线提醒使用重要警告（静音/勿扰也响铃），缺省视为开启 */
+  /** Bark 下线提醒使用重要警告（静音/勿扰也响铃），缺省视为开启 */
   barkCritical?: boolean
+  /** 发现不认识的菜时用 Bark 通知，缺省视为开启 */
+  unknownCropBark?: boolean
 }
 
 const VALID_PUSH_CHANNELS = new Set(PUSH_CHANNEL_OPTIONS.map(item => item.value))
@@ -277,7 +281,8 @@ export function normalizeOfflineConfig(config?: Partial<OfflineConfig>): Offline
     title: typeof config?.title === 'string' ? config.title : '账号下线提醒',
     msg: typeof config?.msg === 'string' ? config.msg : '账号下线',
     offlineDeleteSec: Number.isFinite(parsedDeleteSec) && parsedDeleteSec >= 0 ? parsedDeleteSec : 0,
-    barkCritical: config?.barkCritical !== false, // [fnos-fork] Bark 重要警告：老配置缺字段视为开启
+    barkCritical: config?.barkCritical !== false, // Bark 重要警告：老配置缺字段视为开启
+    unknownCropBark: config?.unknownCropBark !== false, // 不认识的菜：缺字段视为开启
   }
 }
 
@@ -285,26 +290,26 @@ export interface UIConfig {
   theme?: string
 }
 
-// [fnos-fork] 界面主题固定浅色。服务端若仍保存 dark，读入时覆盖，不回写（主题接口保持兼容）。
+// 界面主题固定浅色。服务端若仍保存 dark，读入时覆盖，不回写（主题接口保持兼容）。
 function lockLightUi(ui: UIConfig | undefined | null): UIConfig {
   return { ...(ui || {}), theme: 'light' }
 }
 
-// [fnos-fork] 2026-11-16 牧场增强 / 牧草地（与 utils/fnos-ranch.ts 相同；此处内联，store 不多依赖其他模块）
+// 2026-11-16 牧场增强 / 牧草地（与 utils/fnos-ranch.ts 相同；此处内联，store 不多依赖其他模块）
 export interface FnosRanch {
   altHold: boolean
   altHoldFallbackMinutes: number
   illustratedAutoClaim: boolean
   illustratedAutoComplete: boolean
   mugeAutoClaim: boolean
-  /** [fnos-fork] 2026-12-09 以薯换福每日红薯种子自动领取 */
+  /** 2026-12-09 以薯换福每日红薯种子自动领取 */
   yishuAutoClaimSeed: boolean
-  /** [fnos-fork] 2026-12-09 节令日历奖励自动领取 */
-  solarAutoClaim: boolean
-  /** [fnos-fork] 2026-12-09 节令日历自动答题（官方配置答案） */
-  solarAutoAnswer: boolean
+  /** 2026-12-09 旧位置。2026-12-10 起改存 fnosSolar，牧场保存会省略 */
+  solarAutoClaim?: boolean
+  /** 2026-12-09 旧位置，见 solarAutoClaim */
+  solarAutoAnswer?: boolean
   friendFeed: boolean
-  /** [fnos-fork] 2026-11-17 加草来源：warehouse = 农场仓库牧草（默认）；gold = 金币 */
+  /** 2026-11-17 加草来源：warehouse = 农场仓库牧草（默认）；gold = 金币 */
   friendFeedSource: 'warehouse' | 'gold'
   friendFeedPerTime: number
   friendFeedGoldKeep: number
@@ -313,12 +318,12 @@ export interface FnosRanch {
 const FNOS_RANCH_DEFAULT: FnosRanch = {
   altHold: true,
   altHoldFallbackMinutes: 60,
-  illustratedAutoClaim: true, // [fnos-fork] 2026-11-17 默认开
+  illustratedAutoClaim: true, // 2026-11-17 默认开
   illustratedAutoComplete: false,
-  mugeAutoClaim: true, // [fnos-fork] 牧歌初启成长手册奖励自动领取默认开
-  yishuAutoClaimSeed: true, // [fnos-fork] 2026-12-09 以薯换福每日红薯种子自动领取默认开
-  solarAutoClaim: true, // [fnos-fork] 2026-12-09 节令日历奖励自动领取默认开
-  solarAutoAnswer: true, // [fnos-fork] 2026-12-09 节令日历自动答题默认开
+  mugeAutoClaim: true, // 牧歌初启成长手册奖励自动领取默认开
+  yishuAutoClaimSeed: true, // 2026-12-09 以薯换福每日红薯种子自动领取默认开
+  solarAutoClaim: true, // 2026-12-09 节令日历奖励自动领取默认开
+  solarAutoAnswer: true, // 2026-12-09 节令日历自动答题默认开
   friendFeed: false,
   friendFeedSource: 'warehouse',
   friendFeedPerTime: 10,
@@ -344,7 +349,7 @@ function fnosNormalizeRanch(input: unknown): FnosRanch {
     const range = RANGES[key]
     if (range)
       out[key] = clamp(src[key] ?? d, range[0], range[1], d as number)
-    else if (key === 'friendFeedSource') // [fnos-fork] 2026-11-17 旧配置缺字段 → 仓库牧草
+    else if (key === 'friendFeedSource') // 2026-11-17 旧配置缺字段 → 仓库牧草
       out[key] = src[key] === 'gold' ? 'gold' : 'warehouse'
     else out[key] = src[key] !== undefined ? !!src[key] : d
   }
@@ -352,6 +357,19 @@ function fnosNormalizeRanch(input: unknown): FnosRanch {
 }
 
 export interface FnosGrassLands { count: number, autoBuy: boolean }
+
+// 2026-12-10 节令日历（与 utils/fnos-ranch.ts 的 fnosNormalizeSolar 相同；此处内联，store 不多依赖其他模块）
+export interface FnosSolar {
+  solarAutoClaim: boolean
+  solarAutoAnswer: boolean
+}
+function fnosNormalizeSolar(input: unknown): FnosSolar {
+  const src: Record<string, any> = input && typeof input === 'object' ? input as Record<string, any> : {}
+  return {
+    solarAutoClaim: src.solarAutoClaim !== undefined ? !!src.solarAutoClaim : true,
+    solarAutoAnswer: src.solarAutoAnswer !== undefined ? !!src.solarAutoAnswer : true,
+  }
+}
 
 function fnosNormalizeGrassLands(input: unknown): FnosGrassLands {
   const src: Record<string, any> = input && typeof input === 'object' ? input as Record<string, any> : {}
@@ -361,14 +379,20 @@ function fnosNormalizeGrassLands(input: unknown): FnosGrassLands {
   }
 }
 
-// [fnos-fork] 图鉴自动设置（与 utils/fnos-illustrated-auto.ts 相同；此处内联，store 不多依赖其他模块）
+// 图鉴自动设置（与 utils/fnos-illustrated-auto.ts 相同；此处内联，store 不多依赖其他模块）
 export interface FnosIllustratedAuto { autoClaimRewards: boolean, autoComplete: boolean }
 function fnosNormalizeIllustratedAuto(input: any): FnosIllustratedAuto {
   const src = input && typeof input === 'object' ? input : {}
-  return { autoClaimRewards: src.autoClaimRewards !== undefined ? !!src.autoClaimRewards : true /* [fnos-fork] 2026-11-17 默认开 */, autoComplete: src.autoComplete !== undefined ? !!src.autoComplete : false }
+  return { autoClaimRewards: src.autoClaimRewards !== undefined ? !!src.autoClaimRewards : true /* 2026-11-17 默认开 */, autoComplete: src.autoComplete !== undefined ? !!src.autoComplete : false }
 }
 
-// [fnos-fork] 2026-11-16 自己收菜优先 / 空闲时只保留心跳（与 utils/fnos-quiet-priority.ts 相同；此处内联，store 不多依赖其他模块）
+export interface FnosQiongniangAuto { enabled: boolean }
+function fnosNormalizeQiongniangAuto(input: any): FnosQiongniangAuto {
+  const src = input && typeof input === 'object' ? input : {}
+  return { enabled: src.enabled !== undefined ? !!src.enabled : true }
+}
+
+// 2026-11-16 自己收菜优先 / 空闲时只保留心跳（与 utils/fnos-quiet-priority.ts 相同；此处内联，store 不多依赖其他模块）
 export interface FnosQuietPriority { ownHarvestFirst: boolean, mergeWindowSec: number, idleKeepaliveOnly: boolean, idleMinMinutes: number, idleMaxMinutes: number, timetableSteal: boolean, friendScanMinutes: number, ownLeadSec: number }
 function fnosQuietInt(src: any, key: string, min: number, max: number, fallback: number): number {
   const n = Number.parseInt(String(src?.[key] ?? ''), 10)
@@ -386,7 +410,7 @@ function fnosNormalizeQuietPriority(input: any): FnosQuietPriority {
     idleKeepaliveOnly: src.idleKeepaliveOnly !== undefined ? !!src.idleKeepaliveOnly : false,
     idleMinMinutes,
     idleMaxMinutes,
-    timetableSteal: src.timetableSteal !== undefined ? !!src.timetableSteal : true, // [fnos-fork] 2026-11-17 按时间表偷菜
+    timetableSteal: src.timetableSteal !== undefined ? !!src.timetableSteal : true, // 2026-11-17 按时间表偷菜
     friendScanMinutes: fnosQuietInt(src, 'friendScanMinutes', 1, 60, 5),
     ownLeadSec: fnosQuietInt(src, 'ownLeadSec', 0, 10, 2),
   }
@@ -418,14 +442,24 @@ export interface SettingsState {
   autoAcceptHarvestStealEnabled: boolean
   autoAcceptHarvestStealHarvest: number
   autoAcceptHarvestStealSteal: number
-  /** [fnos-fork] 图鉴奖励自动领取 / 自动完成图鉴（2026-11-15 起在「自动控制」里随设置一起保存） */
+  /** 图鉴奖励自动领取 / 自动完成图鉴（2026-11-15 起在「自动控制」里随设置一起保存） */
   fnosIllustratedAuto: FnosIllustratedAuto
-  /** [fnos-fork] 2026-11-16 自己收菜优先 / 空闲时只保留心跳（「自动控制」里随设置一起保存） */
+  fnosQiongniangAuto: FnosQiongniangAuto
+  /** 2026-11-16 自己收菜优先 / 空闲时只保留心跳（「自动控制」里随设置一起保存） */
   fnosQuietPriority: FnosQuietPriority
-  /** [fnos-fork] 2026-11-16 牧场增强（牧场空间「自动控制」） */
+  /** 2026-11-16 牧场增强（牧场空间「自动控制」） */
   fnosRanch: FnosRanch
-  /** [fnos-fork] 2026-11-16 最后 X 块地只种牧草（农场「自动控制」） */
+  /** 2026-11-16 最后 X 块地只种牧草（农场「自动控制」） */
   fnosGrassLands: FnosGrassLands
+  /**
+   * 2026-12-10 节令日历（农场「设置 → 自动控制」）。
+   * 未单独保存过时为空，界面回退到 fnosRanch 里的旧值。
+   */
+  fnosSolar?: FnosSolar
+  /** 川蜀纪行自动控制，默认开启 */
+  travelAuto: boolean
+  /** 自动放兔子的目标好友 GID；空数组表示所有符合条件的好友 */
+  friendRabbitTargetGids: number[]
 }
 
 type SaveableSettingsKey
@@ -452,12 +486,17 @@ type SaveableSettingsKey
     | 'autoAcceptHarvestStealEnabled'
     | 'autoAcceptHarvestStealHarvest'
     | 'autoAcceptHarvestStealSteal'
-    | 'fnosIllustratedAuto' // [fnos-fork]
-    | 'fnosQuietPriority' // [fnos-fork]
-    | 'fnosRanch' // [fnos-fork]
-    | 'fnosGrassLands' // [fnos-fork]
+    | 'fnosIllustratedAuto'
+    | 'fnosQiongniangAuto'
+    | 'fnosQuietPriority'
+    | 'fnosRanch'
+    | 'fnosGrassLands'
+    | 'fnosSolar' // 节令日历
+    | 'travelAuto'
+    | 'friendRabbitTargetGids'
 
-export type SettingsSavePayload = Partial<Pick<SettingsState, SaveableSettingsKey>>
+// fnosRanch 允许只提交部分字段（后端按已保存值合并），牧场保存会省略已挪到「活动设置」的开关
+export type SettingsSavePayload = Partial<Pick<SettingsState, Exclude<SaveableSettingsKey, 'fnosRanch'>>> & { fnosRanch?: Partial<FnosRanch> }
 
 const SAVEABLE_SETTINGS_KEYS: SaveableSettingsKey[] = [
   'plantingStrategy',
@@ -483,10 +522,14 @@ const SAVEABLE_SETTINGS_KEYS: SaveableSettingsKey[] = [
   'autoAcceptHarvestStealEnabled',
   'autoAcceptHarvestStealHarvest',
   'autoAcceptHarvestStealSteal',
-  'fnosIllustratedAuto', // [fnos-fork]
-  'fnosQuietPriority', // [fnos-fork]
-  'fnosRanch', // [fnos-fork]
-  'fnosGrassLands', // [fnos-fork]
+  'fnosIllustratedAuto',
+  'fnosQiongniangAuto',
+  'fnosQuietPriority',
+  'fnosRanch',
+  'fnosGrassLands',
+  'fnosSolar', // 节令日历
+  'travelAuto',
+  'friendRabbitTargetGids',
 ]
 
 function createDefaultSettings(): SettingsState {
@@ -500,7 +543,7 @@ function createDefaultSettings(): SettingsState {
     intervals: {},
     friendQuietHours: { enabled: false, start: '23:00', end: '07:00', continueFarm: true },
     automation: {},
-    ui: { theme: 'light' }, // [fnos-fork]
+    ui: { theme: 'light' },
     offlineReminder: normalizeOfflineConfig(),
     stealDelaySeconds: 0,
     plantOrderRandom: false,
@@ -516,10 +559,13 @@ function createDefaultSettings(): SettingsState {
     autoAcceptHarvestStealEnabled: true,
     autoAcceptHarvestStealHarvest: 8,
     autoAcceptHarvestStealSteal: 1,
-    fnosIllustratedAuto: fnosNormalizeIllustratedAuto(null), // [fnos-fork]
-    fnosQuietPriority: fnosNormalizeQuietPriority(null), // [fnos-fork]
-    fnosRanch: fnosNormalizeRanch(null), // [fnos-fork]
-    fnosGrassLands: fnosNormalizeGrassLands(null), // [fnos-fork]
+    fnosIllustratedAuto: fnosNormalizeIllustratedAuto(null),
+    fnosQiongniangAuto: fnosNormalizeQiongniangAuto(null),
+    fnosQuietPriority: fnosNormalizeQuietPriority(null),
+    fnosRanch: fnosNormalizeRanch(null),
+    fnosGrassLands: fnosNormalizeGrassLands(null),
+    travelAuto: true,
+    friendRabbitTargetGids: [],
   }
 }
 
@@ -564,7 +610,7 @@ export const useSettingStore = defineStore('setting', () => {
         ...(cloneValue(data.friendQuietHours) || {}),
       },
       automation: cloneValue(data.automation || defaults.automation),
-      ui: lockLightUi(cloneValue(data.ui || defaults.ui)), // [fnos-fork]
+      ui: lockLightUi(cloneValue(data.ui || defaults.ui)),
       offlineReminder: normalizeOfflineConfig(data.offlineReminder),
       stealDelaySeconds: data.stealDelaySeconds ?? defaults.stealDelaySeconds,
       plantOrderRandom: data.plantOrderRandom ?? defaults.plantOrderRandom,
@@ -580,10 +626,16 @@ export const useSettingStore = defineStore('setting', () => {
       autoAcceptHarvestStealEnabled: data.autoAcceptHarvestStealEnabled ?? defaults.autoAcceptHarvestStealEnabled,
       autoAcceptHarvestStealHarvest: data.autoAcceptHarvestStealHarvest ?? defaults.autoAcceptHarvestStealHarvest,
       autoAcceptHarvestStealSteal: data.autoAcceptHarvestStealSteal ?? defaults.autoAcceptHarvestStealSteal,
-      fnosIllustratedAuto: fnosNormalizeIllustratedAuto(data.fnosIllustratedAuto), // [fnos-fork]
-      fnosQuietPriority: fnosNormalizeQuietPriority(data.fnosQuietPriority), // [fnos-fork]
-      fnosRanch: fnosNormalizeRanch(data.fnosRanch), // [fnos-fork]
-      fnosGrassLands: fnosNormalizeGrassLands(data.fnosGrassLands), // [fnos-fork]
+      fnosIllustratedAuto: fnosNormalizeIllustratedAuto(data.fnosIllustratedAuto),
+      fnosQiongniangAuto: fnosNormalizeQiongniangAuto(data.fnosQiongniangAuto),
+      fnosQuietPriority: fnosNormalizeQuietPriority(data.fnosQuietPriority),
+      fnosRanch: fnosNormalizeRanch(data.fnosRanch),
+      fnosGrassLands: fnosNormalizeGrassLands(data.fnosGrassLands),
+      fnosSolar: data.fnosSolar ? fnosNormalizeSolar(data.fnosSolar) : undefined, // 2026-12-10 未保存过则留空，界面回退旧值
+      travelAuto: data.travelAuto !== false,
+      friendRabbitTargetGids: Array.isArray(data.friendRabbitTargetGids)
+        ? data.friendRabbitTargetGids.map(Number).filter((gid: number) => Number.isFinite(gid) && gid > 0)
+        : [],
     }
   }
 

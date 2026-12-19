@@ -22,7 +22,7 @@ const {
     getAutoAcceptHarvestStealHarvest,
     getAutoAcceptHarvestStealSteal,
 } = require('../../models/store');
-const { sellAllFruits } = require('../warehouse');
+const { sellAllFruits, getBag, getBagItems } = require('../warehouse');
 const { getCareerInfo } = require('../career');
 const {
     getAllFriends,
@@ -47,10 +47,10 @@ const {
     clearFriendsListCache,
     getFriendsListCacheOnly,
 } = require('./visit-strategy');
-// [fnos-fork] 2026-11-17 好友时间表：到点直接去、扫描时探成熟时间（见 services/fnos-timetable.ts）
+// 2026-11-17 好友时间表：到点直接去、扫描时探成熟时间（见 services/fnos-timetable.ts）
 const fnosTimetable = require('../fnos-timetable');
 const { buildFriendVisitPlan } = require('./visit-plan');
-// [fnos-fork] 2026.10.21.3 大小号协作：不偷大号、只给大号放捣乱
+// 2026.10.21.3 大小号协作：不偷大号、只给大号放捣乱
 const { getAltCoopSettings, adjustVisitPlanForAltCoop, getVisitOptionsForAltCoop } = require('./fnos-alt-coop');
 const { getFriendDogState, flushFriendPetCacheNow } = require('./pet-cache');
 
@@ -280,9 +280,9 @@ interface CheckFriendsOptions {
     onlySteal?: boolean;
     onlyBad?: boolean;
     ignoreExpLimit?: boolean;
-    /** [fnos-fork] 2026-11-17 只去好友时间表里到点的好友（不拉好友列表、不捣乱） */
+    /** 2026-11-17 只去好友时间表里到点的好友（不拉好友列表、不捣乱） */
     fnosTimetable?: boolean;
-    /** [fnos-fork] 2026-11-17 好友农场状态轮巡：自家一轮做完后，用缓存的好友列表进好友家读成熟时间（能偷能帮的顺手做，不捣乱） */
+    /** 2026-11-17 好友农场状态轮巡：自家一轮做完后，用缓存的好友列表进好友家读成熟时间（能偷能帮的顺手做，不捣乱） */
     fnosProbeRound?: boolean;
 }
 
@@ -301,6 +301,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const helpEnabled: boolean = !!isAutomationOn('friend_help');
     const stealEnabled: boolean = !!isAutomationOn('friend_steal');
     const badEnabled: boolean = !!isAutomationOn('friend_bad');
+    const rabbitEnabled: boolean = !!isAutomationOn('friend_rabbit');
 
     const onlyHelp: boolean = options.onlyHelp || false;
     const onlySteal: boolean = options.onlySteal || false;
@@ -311,10 +312,11 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const effectiveStealEnabled: boolean = onlySteal ? true : (onlyHelp || onlyBad ? false : stealEnabled);
     const effectiveBadEnabled: boolean = onlyBad ? true : (onlyHelp || onlySteal ? false : badEnabled);
 
-    // [fnos-fork] 大小号协作：「只给大号放捣乱」不受「自动捣乱」开关限制（只帮忙/只偷菜的手动模式除外）
+    // 大小号协作：「只给大号放捣乱」不受「自动捣乱」开关限制（只帮忙/只偷菜的手动模式除外）
     const altCoop: any = getAltCoopSettings();
     const altCoopBad: boolean = !!(altCoop && altCoop.badOnly) && !onlyHelp && !onlySteal;
-    const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled || altCoopBad;
+    const rabbitActive: boolean = rabbitEnabled && !onlyHelp && !onlySteal && !onlyBad;
+    const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled || altCoopBad || rabbitActive;
     if (isCheckingFriends || !state.gid || !hasAnyFriendOp) return false;
     if (inFriendQuietHours()) return false;
 
@@ -344,7 +346,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         const protectDogBypassEnabled: boolean = !!isAutomationOn('friend_help_protect_dog_ignore_exp_limit');
         const helpAllowedForAll: boolean = !stopWhenExpLimit || canGetHelpExp;
 
-        // [fnos-fork] 2026-11-17 好友时间表：取出到点的好友，套用同一套访问计划（偷 / 帮开关、经验上限、黑名单）与大小号规则；不捣乱
+        // 2026-11-17 好友时间表：取出到点的好友，套用同一套访问计划（偷 / 帮开关、经验上限、黑名单）与大小号规则；不捣乱
         const timetableMode: boolean = !!options.fnosTimetable;
         const buildTimetableVisits = (): any[] => {
             if (onlyBad || (!effectiveStealEnabled && !effectiveHelpEnabled)) return [];
@@ -426,7 +428,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             log('好友', '没有好友', { module: 'friend', event: '好友扫描', result: 'empty' });
             return false;
         }
-        // [fnos-fork] 2026-11-17 好友时间表：记下每位好友下次需要帮忙的时间
+        // 2026-11-17 好友时间表：记下每位好友下次需要帮忙的时间
         try { fnosTimetable.noteFarmList(friends); } catch { /* ignore */ }
 
         // 一次算清每位好友这轮要做哪几件事，然后每位好友只进一次农场把三件事一起做完。
@@ -443,8 +445,8 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             badBudget: getRemainingBadOperationTimes(),
             maxBadOnlyVisits: MAX_BAD_ONLY_VISITS_PER_ROUND,
         });
-        // [fnos-fork] 2026-11-17 探成熟时间改为自家一轮做完后的「好友状态轮巡」（checkFriends({ fnosProbeRound: true })），常规扫描不再探
-        // [fnos-fork] 大小号协作：调整对大号/其他好友的偷菜与捣乱
+        // 2026-11-17 探成熟时间改为自家一轮做完后的「好友状态轮巡」（checkFriends({ fnosProbeRound: true })），常规扫描不再探
+        // 大小号协作：调整对大号/其他好友的偷菜与捣乱
         adjustVisitPlanForAltCoop(plan, {
             coop: altCoop,
             friends,
@@ -454,12 +456,28 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             log: (msg: string) => log('小号', msg, { module: 'friend', event: '大小号协作' }),
         });
 
+        if (rabbitActive) {
+            try {
+                const rabbit = require('../friend-rabbit');
+                if (await rabbit.canStartRabbitRound()) {
+                    const bagReply = await getBag();
+                    const budget = rabbit.remainingRabbitBudget(rabbit.rabbitInventoryCount(getBagItems(bagReply)));
+                    rabbit.appendRabbitOnlyVisits(plan, friends, {
+                        myGid: state.gid,
+                        blacklist,
+                        accountId,
+                        budget,
+                    });
+                }
+            } catch { /* 库存读取失败时仍可在已安排的访问里顺手放兔子 */ }
+        }
+
         probeCount = plan.visits.filter((v: any) => v.fnosProbe).length;
-        // [fnos-fork] 空闲时只保留心跳：记下本轮要访问几位好友（0 = 好友这边空闲；探成熟时间的不算）
+        // 空闲时只保留心跳：记下本轮要访问几位好友（0 = 好友这边空闲；探成熟时间的不算）
         try { require('../fnos-quiet-priority').recordFriendRound(plan.visits.length - probeCount); } catch { /* ignore */ }
         }
 
-        const totalActions: any = { steal: 0, farming: 0, putBug: 0, putWeed: 0 };
+        const totalActions: any = { steal: 0, farming: 0, putBug: 0, putWeed: 0, rabbit: 0 };
 
         if (plan.skippedExpLimit > 0) {
             log('好友', `经验已达上限，本轮跳过 ${plan.skippedExpLimit} 位非护主犬好友（未进农场，其中 ${plan.skippedUnknownDog} 位宠物待同步）`, {
@@ -473,7 +491,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
 
         if (plan.visits.length === 0) return false;
 
-        if (!timetableMode && !probeRound) log('好友', `开始好友巡查，本轮 ${plan.visits.length} 位（可偷 ${plan.stealCount - probeCount} / 需帮 ${plan.helpCount} / 纯捣乱 ${plan.badOnlyCount}${probeCount ? ` / 探成熟时间 ${probeCount}` : ''}）`, {
+        if (!timetableMode && !probeRound) log('好友', `开始好友巡查，本轮 ${plan.visits.length} 位（可偷 ${plan.stealCount - probeCount} / 需帮 ${plan.helpCount} / 纯捣乱 ${plan.badOnlyCount}${plan.rabbitOnlyCount ? ` / 放兔子 ${plan.rabbitOnlyCount}` : ''}${probeCount ? ` / 探成熟时间 ${probeCount}` : ''}）`, {
             module: 'friend',
             event: '开始好友巡查',
             count: plan.visits.length,
@@ -486,7 +504,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         let midRoundExpSkipped: number = 0;
         let attemptedStealVisit = false;
 
-        // [fnos-fork] 2026-11-17 用队列：常规巡查每访问一位前，先把时间表里到点的好友插到最前面（偷 > 帮 > 捣乱）
+        // 2026-11-17 用队列：常规巡查每访问一位前，先把时间表里到点的好友插到最前面（偷 > 帮 > 捣乱）
         const queue: any[] = plan.visits.slice();
         while (queue.length > 0) {
             if (!timetableMode && fnosTimetable.isEnabled()) {
@@ -494,7 +512,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             }
             const target: any = queue.shift();
             if (!canContinue()) return false;
-            // [fnos-fork] 自己收菜优先：自家作物正在成熟时，访问下一位好友前先等自家收完（最多 30 秒）
+            // 自己收菜优先：自家作物正在成熟时，访问下一位好友前先等自家收完（最多 30 秒）
             await require('../fnos-quiet-priority').waitForOwnHarvestBeforeFriendVisit(canContinue);
             if (!canContinue()) return false;
             if (getFriendBlacklist(accountId).includes(target.gid)) continue;
@@ -504,12 +522,19 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             }
             if (!canContinue()) return false;
             if (getFriendBlacklist(accountId).includes(target.gid)) continue;
-            if (target.wantBad && !target.wantSteal && !target.wantHelp) { // [fnos-fork] 大号可能同时有偷/帮和捣乱
+            if (target.wantBad && !target.wantSteal && !target.wantHelp) { // 大号可能同时有偷/帮和捣乱
                 // 纯捣乱的好友都排在队尾，额度一用完这一轮就可以收工
                 if (isBadOperationLimitReached() || getRemainingBadOperationTimes() <= 0) {
                     log('好友', '放虫放草次数已用完，停止执行', { module: 'friend', event: '放虫放草次数用完' });
                     break;
                 }
+            } else if (target.wantRabbit && !target.wantSteal && !target.wantHelp && !target.wantBad) {
+                try {
+                    if (require('../friend-rabbit').isDailyLimitReached()) {
+                        log('好友', '今日社交道具使用次数已用完，停止放兔子', { module: 'friend', event: '放兔子次数用完' });
+                        break;
+                    }
+                } catch { /* ignore */ }
             } else if (target.wantHelp && !target.wantSteal && stopWhenExpLimit && !canGetHelpExp) {
                 // 帮忙是这次进农场的唯一目的，但经验在本轮中途满了：不是护主犬就别进去了
                 if (!protectDogBypassEnabled || getFriendDogState(target.gid) !== 'protect') {
@@ -521,20 +546,25 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             try {
                 await runExclusiveAutomationTask('friend_visit', async () => {
                     if (!canContinue() || !canScanFriend(target.gid) || getFriendBlacklist(accountId).includes(target.gid)) return;
-                    const altVisitOpts = getVisitOptionsForAltCoop(altCoop, target); // [fnos-fork] 大小号协作
+                    const altVisitOpts = getVisitOptionsForAltCoop(altCoop, target); // 大小号协作
                     const allowSteal = target.wantSteal && isAutomationOn('friend_steal');
-                    // [fnos-fork] 2026-11-17 按时间表去偷 / 探成熟时间时也顺手帮忙（经验上限、护主犬规则在 visitFriend 里照旧判断）
+                    // 2026-11-17 按时间表去偷 / 探成熟时间时也顺手帮忙（经验上限、护主犬规则在 visitFriend 里照旧判断）
                     const allowHelp = (target.wantHelp || !!target.fnosTimetable || !!target.fnosProbe) && isAutomationOn('friend_help');
-                    // [fnos-fork] forceBad 时允许对大号捣乱，即使「自动捣乱」关着
+                    // forceBad 时允许对大号捣乱，即使「自动捣乱」关着
                     const allowBad = target.wantBad && (!!isAutomationOn('friend_bad') || !!(altVisitOpts && altVisitOpts.forceBad));
-                    if (!allowSteal && !allowHelp && !allowBad) return;
+                    const allowRabbit = rabbitEnabled && require('../friend-rabbit').canAutoPlaceRabbitOnFriend(target.gid, {
+                        accountId,
+                        myGid: state.gid,
+                    });
+                    if (!allowSteal && !allowHelp && !allowBad && !allowRabbit) return;
                     if (allowSteal && !target.fnosProbe) attemptedStealVisit = true;
                     await visitFriend(target, totalActions, state.gid, state.accountId, {
                         allowSteal,
                         allowHelp,
                         allowBad,
+                        allowRabbit,
                         ignoreExpLimit,
-                        ...altVisitOpts, // [fnos-fork] 大小号协作
+                        ...altVisitOpts, // 大小号协作
                     });
                 }, { detached: true });
             } catch (e: any) {
@@ -547,7 +577,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             // 普通访问快速让位，捣乱仍保留较慢间隔。
             if (target.wantBad) await randomDelay(2000, 3500);
             else if (target.fnosProbe) {
-                // [fnos-fork] 2026-11-17 状态轮巡的翻阅节奏（参考空间版）：每位 500～1000 毫秒，每翻阅 300 位休息 15～25 秒
+                // 2026-11-17 状态轮巡的翻阅节奏（参考空间版）：每位 500～1000 毫秒，每翻阅 300 位休息 15～25 秒
                 const pace: any = fnosTimetable.nextPageTurn();
                 await sleep(pace.gapMs);
                 if (pace.restMs > 0 && queue.length > 0) {
@@ -581,6 +611,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         if (totalActions.farming > 0) summary.push(`一键务农${totalActions.farming}`);
         if (totalActions.putBug > 0) summary.push(`放虫${totalActions.putBug}`);
         if (totalActions.putWeed > 0) summary.push(`放草${totalActions.putWeed}`);
+        if (totalActions.rabbit > 0) summary.push(`放兔子${totalActions.rabbit}`);
 
         const totalVisited: number = plan.visits.length;
         if (summary.length > 0) {
@@ -617,6 +648,12 @@ interface StartOptions {
 
 function onFnosFriendLandsChanged(payload: any): void {
     try { fnosTimetable.notePushLands(payload && payload.hostGid, (payload && payload.lands) || []); } catch { /* ignore */ }
+    // 人在好友农场时的土地推送里若有不认识的作物，也通知一次
+    try {
+        const gid = toNum(payload && payload.hostGid);
+        const cached = (getFriendsListCacheOnly() || []).find((friend: any) => toNum(friend && friend.gid) === gid);
+        require('../fnos-unknown-crop-notice').noteFriendLands((payload && payload.lands) || [], cached ? String(cached.name || '') : '');
+    } catch { /* ignore */ }
 }
 
 export function startFriendCheckLoop(options: StartOptions = {}): void {
@@ -629,7 +666,7 @@ export function startFriendCheckLoop(options: StartOptions = {}): void {
 
     // 监听好友申请推送 (微信同玩)
     networkEvents.on('friendApplicationReceived', onFriendApplicationReceived);
-    // [fnos-fork] 2026-11-17 好友农场土地推送 → 好友时间表（只更新成熟时间，不额外插队）
+    // 2026-11-17 好友农场土地推送 → 好友时间表（只更新成熟时间，不额外插队）
     networkEvents.on('fnosFriendLandsChanged', onFnosFriendLandsChanged);
 
     if (!externalSchedulerMode) {

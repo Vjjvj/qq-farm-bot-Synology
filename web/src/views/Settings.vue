@@ -9,12 +9,12 @@ import { useRoute, useRouter } from 'vue-router'
 import api, { getApiErrorMessage } from '@/api'
 import AccountModal from '@/components/AccountModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
-// [fnos-fork] 背包种子优先顺序：直接改序号 + 拖动排序。
+// 背包种子优先顺序：直接改序号 + 拖动排序。
 import FnosSortableList from '@/components/fnos/FnosSortableList.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm.vue'
 import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
-import FnosForkSettings from '@/components/settings/FnosForkSettings.vue' // [fnos-fork] 大小号协作、活动设置（占位）
+import FnosForkSettings from '@/components/settings/FnosForkSettings.vue' // 大小号协作、活动设置（占位）
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
@@ -25,10 +25,11 @@ import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/ac
 import { useAppUpdateStore } from '@/stores/app-update'
 import { getPushChannelLabel, normalizeOfflineConfig, useSettingStore } from '@/stores/setting'
 import { useStatusStore } from '@/stores/status'
-import { fnosNormalizeIllustratedAuto } from '@/utils/fnos-illustrated-auto' // [fnos-fork] 图鉴（自动控制）
-import { fnosNormalizeQuietPriority } from '@/utils/fnos-quiet-priority' // [fnos-fork] 自己收菜优先 / 空闲时只保留心跳（自动控制）
-import { fnosNormalizeGrassLands, fnosNormalizeRanch } from '@/utils/fnos-ranch' // [fnos-fork] 2026-11-16 牧场增强、牧草地
-import { fnosMoveIndex } from '@/utils/fnos-sort-order' // [fnos-fork]
+import { fnosNormalizeIllustratedAuto } from '@/utils/fnos-illustrated-auto' // 图鉴（自动控制）
+import { fnosNormalizeQiongniangAuto } from '@/utils/fnos-qiongniang-auto'
+import { fnosNormalizeQuietPriority } from '@/utils/fnos-quiet-priority' // 自己收菜优先 / 空闲时只保留心跳（自动控制）
+import { fnosEffectiveSolar, fnosNormalizeGrassLands, fnosNormalizeRanch, fnosNormalizeSolar, fnosRanchForSave } from '@/utils/fnos-ranch' // 2026-11-16 牧场增强、牧草地；2026-12-10 节令日历
+import { fnosMoveIndex } from '@/utils/fnos-sort-order'
 
 const fertilizerLandTypeOptions = [
   { label: '蓝晶土地', value: 'blue-crystal' },
@@ -41,26 +42,32 @@ const fertilizerLandTypeOptions = [
 
 const router = useRouter()
 const route = useRoute()
+/** 农场「策略」独立页：复用本页的策略设置与自动控制，合成一页、一个保存按钮（与牧场「策略」页一致） */
+const props = withDefaults(defineProps<{ strategyPage?: boolean }>(), { strategyPage: false })
+const strategyPage = computed(() => props.strategyPage && route.meta.gameSpace !== 'ranch')
 const inRanch = computed(() => route.meta.gameSpace === 'ranch')
 const accountStore = useAccountStore()
 const settingStore = useSettingStore()
 const statusStore = useStatusStore()
 const appUpdateStore = useAppUpdateStore()
 
-type SettingsTab = 'account' | 'strategy' | 'automation' | 'fnos-coop' | 'fnos-alt' | 'system' // [fnos-fork] 新增 fnos-coop（大小号协作）、fnos-alt（活动设置）
+type SettingsTab = 'account' | 'strategy' | 'automation' | 'fnos-coop' | 'fnos-alt' | 'system' // 新增 fnos-coop（大小号协作）、fnos-alt（活动设置）
 const storedTab = localStorage.getItem('settings-active-tab')
-const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'fnos-coop', 'fnos-alt', 'system'] // [fnos-fork]
+const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'fnos-coop', 'fnos-alt', 'system']
 // 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号与系统。
-// [fnos-fork] fork 的「大小号协作」「活动设置」两边通用，牧场设置页也保留；fork 的牧场增强（fnosRanch）随上游移到「牧场策略」页
+// 飞牛版「大小号协作」「活动设置」两边通用，牧场设置页也保留；飞牛版牧场增强（fnosRanch）随后移到「牧场策略」页
 const ranchTabKeys: SettingsTab[] = ['account', 'fnos-coop', 'fnos-alt', 'system']
 const queryTab = String(route.query.tab || '')
 const storedInitialTab = settingsTabKeys.includes(queryTab as SettingsTab)
   ? queryTab as SettingsTab
   : storedTab === 'user' ? 'system' : (storedTab as SettingsTab) || 'account'
-const initialTab = inRanch.value && !ranchTabKeys.includes(storedInitialTab) ? 'account' : storedInitialTab
+const farmSettingsTab = (tab: string) => tab === 'strategy' ? 'account' : tab
+const initialTab = props.strategyPage ? 'strategy' : inRanch.value && !ranchTabKeys.includes(storedInitialTab) ? 'account' : farmSettingsTab(storedInitialTab) as SettingsTab
 const activeTab = ref<SettingsTab>(initialTab)
 
 watch(activeTab, (newTab) => {
+  if (strategyPage.value)
+    return
   localStorage.setItem('settings-active-tab', newTab)
   if (String(route.query.tab || '') !== newTab) {
     router.replace({
@@ -71,6 +78,13 @@ watch(activeTab, (newTab) => {
 
 watch(() => route.query.tab, (value) => {
   const nextTab = String(value || '')
+  if (strategyPage.value)
+    return
+  // 旧链接 settings?tab=strategy / tab=automation 转到农场「策略」页
+  if (!inRanch.value && nextTab === 'strategy') {
+    router.replace({ name: 'farm-strategy' })
+    return
+  }
   if (inRanch.value && !ranchTabKeys.includes(nextTab as SettingsTab))
     return
   if (settingsTabKeys.includes(nextTab as SettingsTab) && nextTab !== activeTab.value)
@@ -81,12 +95,13 @@ const tabs = [
   { key: 'account', label: '账号管理', icon: 'i-carbon-user-profile' },
   { key: 'strategy', label: '策略设置', icon: 'i-carbon-settings-adjust' },
   { key: 'automation', label: '自动控制', icon: 'i-carbon-settings-adjust' },
-  { key: 'fnos-coop', label: '大小号协作', icon: 'i-carbon-user-multiple' }, // [fnos-fork] 2026.10.21.3
-  { key: 'fnos-alt', label: '活动设置', icon: 'i-carbon-event' }, // [fnos-fork]
+  { key: 'fnos-coop', label: '大小号协作', icon: 'i-carbon-user-multiple' }, // 2026.10.21.3
+  { key: 'fnos-alt', label: '活动设置', icon: 'i-carbon-event' },
   { key: 'system', label: '系统设置', icon: 'i-carbon-settings' },
 ] as const
 
-const visibleTabs = computed(() => inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs)
+// 农场的「策略设置」「自动控制」已移到侧栏「策略」页
+const visibleTabs = computed(() => inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs.filter(tab => tab.key !== 'strategy'))
 
 function setActiveTab(value: string) {
   if (tabs.some(tab => tab.key === value))
@@ -155,6 +170,8 @@ const stoppedAccounts = computed(() => accounts.value.filter((acc: any) => !acc.
 const stoppedAccountsCount = computed(() => stoppedAccounts.value.length)
 
 onMounted(async () => {
+  if (!strategyPage.value && !inRanch.value && queryTab === 'strategy')
+    router.replace({ name: 'farm-strategy' })
   await accountStore.fetchAccounts()
   if (!currentAccountId.value && accounts.value.length > 0 && accounts.value[0]) {
     accountStore.selectAccount(String(accounts.value[0].id))
@@ -634,7 +651,7 @@ function moveBagSeed(seedId: number, direction: -1 | 1) {
   saveVisibleBagSeedOrder(nextOrder)
 }
 
-// [fnos-fork] 把第 from 项移到第 to 项（0 起），其他顺延；只改同一个数组的顺序，保存方式不变。
+// 把第 from 项移到第 to 项（0 起），其他顺延；只改同一个数组的顺序，保存方式不变。
 function fnosMoveBagSeedIndex(from: number, to: number) {
   const order = materializeVisibleBagSeedOrder()
   const next = fnosMoveIndex(order, from, to)
@@ -908,10 +925,12 @@ const localAutomationSettings = ref({
     friend: false,
     friend_auto_accept: true,
     farm_push: false,
+    farm_rabbit_click: true,
     land_upgrade: true,
     friend_steal: false,
     friend_help: false,
     friend_bad: true,
+    friend_rabbit: true,
     friend_help_exp_limit: false,
     friend_help_protect_dog_ignore_exp_limit: true,
     fertilizer_gift: false,
@@ -942,10 +961,14 @@ const localAutomationSettings = ref({
   autoAcceptHarvestStealEnabled: true,
   autoAcceptHarvestStealHarvest: 8,
   autoAcceptHarvestStealSteal: 1,
-  fnosIllustratedAuto: fnosNormalizeIllustratedAuto(null), // [fnos-fork] 图鉴（2026-11-15 起在自动控制里）
-  fnosQuietPriority: fnosNormalizeQuietPriority(null), // [fnos-fork] 自己收菜优先 / 空闲时只保留心跳
-  fnosRanch: fnosNormalizeRanch(null), // [fnos-fork] 2026-11-16 牧场增强（牧场空间自动控制）
-  fnosGrassLands: fnosNormalizeGrassLands(null), // [fnos-fork] 2026-11-16 最后 X 块地只种牧草
+  fnosIllustratedAuto: fnosNormalizeIllustratedAuto(null), // 图鉴（2026-11-15 起在自动控制里）
+  fnosQiongniangAuto: fnosNormalizeQiongniangAuto(null),
+  fnosQuietPriority: fnosNormalizeQuietPriority(null), // 自己收菜优先 / 空闲时只保留心跳
+  fnosRanch: fnosNormalizeRanch(null), // 2026-11-16 牧场增强（牧场空间自动控制）
+  fnosGrassLands: fnosNormalizeGrassLands(null), // 2026-11-16 最后 X 块地只种牧草
+  fnosSolar: fnosNormalizeSolar(null), // 2026-12-10 节令日历（农场自动控制）
+  travelAuto: true,
+  friendRabbitTargetGids: [] as number[],
 })
 
 const fertilizerOptions = [
@@ -969,10 +992,12 @@ function syncLocalAutomationSettings() {
         friend: false,
         friend_auto_accept: true,
         farm_push: false,
+        farm_rabbit_click: true,
         land_upgrade: false,
         friend_steal: false,
         friend_help: false,
         friend_bad: false,
+        friend_rabbit: true,
         friend_help_exp_limit: false,
         friend_help_protect_dog_ignore_exp_limit: true,
         fertilizer_gift: false,
@@ -1002,10 +1027,12 @@ function syncLocalAutomationSettings() {
         friend: false,
         friend_auto_accept: true,
         farm_push: false,
+        farm_rabbit_click: true,
         land_upgrade: false,
         friend_steal: false,
         friend_help: false,
         friend_bad: false,
+        friend_rabbit: true,
         friend_help_exp_limit: false,
         friend_help_protect_dog_ignore_exp_limit: true,
         fertilizer_gift: false,
@@ -1048,10 +1075,17 @@ function syncLocalAutomationSettings() {
     localAutomationSettings.value.autoAcceptHarvestStealEnabled = settings.value.autoAcceptHarvestStealEnabled ?? true
     localAutomationSettings.value.autoAcceptHarvestStealHarvest = settings.value.autoAcceptHarvestStealHarvest ?? 8
     localAutomationSettings.value.autoAcceptHarvestStealSteal = settings.value.autoAcceptHarvestStealSteal ?? 1
-    localAutomationSettings.value.fnosIllustratedAuto = fnosNormalizeIllustratedAuto(settings.value.fnosIllustratedAuto) // [fnos-fork]
-    localAutomationSettings.value.fnosQuietPriority = fnosNormalizeQuietPriority(settings.value.fnosQuietPriority) // [fnos-fork]
-    localAutomationSettings.value.fnosRanch = fnosNormalizeRanch(settings.value.fnosRanch) // [fnos-fork] 2026-11-16
-    localAutomationSettings.value.fnosGrassLands = fnosNormalizeGrassLands(settings.value.fnosGrassLands) // [fnos-fork] 2026-11-16
+    localAutomationSettings.value.fnosIllustratedAuto = fnosNormalizeIllustratedAuto(settings.value.fnosIllustratedAuto)
+    localAutomationSettings.value.fnosQiongniangAuto = fnosNormalizeQiongniangAuto(settings.value.fnosQiongniangAuto)
+    localAutomationSettings.value.fnosQuietPriority = fnosNormalizeQuietPriority(settings.value.fnosQuietPriority)
+    localAutomationSettings.value.fnosRanch = fnosNormalizeRanch(settings.value.fnosRanch) // 2026-11-16
+    localAutomationSettings.value.fnosGrassLands = fnosNormalizeGrassLands(settings.value.fnosGrassLands) // 2026-11-16
+    // 2026-12-10 已保存的 fnosSolar 优先；没有则沿用 fnosRanch 里的旧开关，避免升级后被默认值打开
+    localAutomationSettings.value.fnosSolar = fnosEffectiveSolar(settings.value.fnosSolar, settings.value.fnosRanch)
+    localAutomationSettings.value.travelAuto = settings.value.travelAuto !== false
+    localAutomationSettings.value.friendRabbitTargetGids = Array.isArray(settings.value.friendRabbitTargetGids)
+      ? settings.value.friendRabbitTargetGids.map(Number).filter(gid => Number.isFinite(gid) && gid > 0)
+      : []
     savedAutomationSnapshot.value = JSON.stringify(localAutomationSettings.value)
   }
 }
@@ -1064,14 +1098,20 @@ async function saveAutomationSettings() {
   try {
     const source = localAutomationSettings.value
     const automation = Object.fromEntries(Object.entries(source.automation).filter(([key]) => key.startsWith('ranch_') === inRanch.value))
-    // [fnos-fork] 2026-11-16 牧场空间只多带 fnosRanch；农场空间不带 fnosRanch（各存各的）
-    const payload = inRanch.value ? { automation, fnosRanch: fnosNormalizeRanch(source.fnosRanch) } : { ...JSON.parse(JSON.stringify(source)), automation }
-    if (!inRanch.value)
+    // 2026-11-16 牧场空间只多带 fnosRanch；农场空间不带 fnosRanch（各存各的）
+    // 2026-12-10 节令开关在农场侧写成 fnosSolar。牧场保存去掉这两个字段，避免用旧副本盖掉。
+    const payload = inRanch.value ? { automation, fnosRanch: fnosRanchForSave(source.fnosRanch) } : { ...JSON.parse(JSON.stringify(source)), automation }
+    if (!inRanch.value) {
       delete payload.fnosRanch
+      payload.fnosSolar = fnosNormalizeSolar(source.fnosSolar)
+    }
+    // 活动开关（琼酿换万金、川蜀纪行）在「活动设置」里保存，这里不带，避免用旧副本盖掉。
+    delete payload.fnosQiongniangAuto
+    delete payload.travelAuto
     if (!inRanch.value)
       payload.automation.fertilizer_land_types = normalizeFertilizerLandTypes(payload.automation.fertilizer_land_types)
     if (!inRanch.value && payload.fnosQuietPriority)
-      payload.fnosQuietPriority = fnosNormalizeQuietPriority(payload.fnosQuietPriority) // [fnos-fork] 收拢分钟/秒数范围
+      payload.fnosQuietPriority = fnosNormalizeQuietPriority(payload.fnosQuietPriority) // 收拢分钟/秒数范围
     const res = await settingStore.saveSettings(accountId, payload)
     if (accountId !== currentAccountId.value)
       return
@@ -1124,7 +1164,7 @@ const localOffline = ref(normalizeOfflineConfig())
 const hasActivePushChannel = computed(() =>
   localOffline.value.channels.some(c => c.enabled),
 )
-// [fnos-fork] Bark 重要警告开关：配置了 Bark 渠道时显示
+// Bark 重要警告开关：配置了 Bark 渠道时显示
 const hasBarkChannel = computed(() =>
   localOffline.value.channels.some(c => c.channel === 'bark'),
 )
@@ -1135,7 +1175,8 @@ function getOfflineGeneralSnapshot(cfg = localOffline.value): string {
     title: cfg.title,
     msg: cfg.msg,
     offlineDeleteSec: cfg.offlineDeleteSec,
-    barkCritical: cfg.barkCritical !== false, // [fnos-fork]
+    barkCritical: cfg.barkCritical !== false,
+    unknownCropBark: cfg.unknownCropBark !== false,
   })
 }
 
@@ -1178,8 +1219,8 @@ async function handleSaveChannel(change: PushChannelChange, onDone: (ok: boolean
 async function handleSaveOffline() {
   offlineSaving.value = true
   try {
-    const { title, msg, offlineDeleteSec, notificationTypes, barkCritical } = localOffline.value
-    const res = await settingStore.saveOfflineConfig({ title, msg, offlineDeleteSec, notificationTypes, barkCritical: barkCritical !== false /* [fnos-fork] */ })
+    const { title, msg, offlineDeleteSec, notificationTypes, barkCritical, unknownCropBark } = localOffline.value
+    const res = await settingStore.saveOfflineConfig({ title, msg, offlineDeleteSec, notificationTypes, barkCritical: barkCritical !== false, unknownCropBark: unknownCropBark !== false })
 
     if (res.ok) {
       localOffline.value = normalizeOfflineConfig(settingStore.settings.offlineReminder)
@@ -1206,7 +1247,7 @@ async function handleTestOffline() {
     const { data } = await api.post('/api/settings/offline-reminder/test', {
       title: localOffline.value.title,
       msg: localOffline.value.msg,
-      barkCritical: localOffline.value.barkCritical !== false, // [fnos-fork] 测试也按当前开关走 Bark 重要警告
+      barkCritical: localOffline.value.barkCritical !== false, // 测试也按当前开关走 Bark 重要警告
     })
     if (data?.ok) {
       const failed = Array.isArray(data.data) ? data.data.filter((item: { ok: boolean }) => !item.ok) : []
@@ -1440,9 +1481,9 @@ const hasUnsavedSettings = computed(() =>
 )
 useUnsavedEditGuard(hasUnsavedSettings)
 
-// [fnos-fork] 上游 #182/#183 的「版本更新」（检查 / 拉取 / 在线更新 / 历史回滚 / 版本备份）在飞牛版去掉：
+// 功能 #182/#183 的「版本更新」（检查 / 拉取 / 在线更新 / 历史回滚 / 版本备份）在飞牛版去掉：
 // 飞牛版由应用中心安装 fpk 更新，SEA 安装目录只读，不从 GitHub 拉代码、不写入安装目录。
-// 保留上游的面板版本检测：实时连接重连后检查前端构建号，fpk 升级后页面自动刷新到新版。
+// 保留原有的面板版本检测：实时连接重连后检查前端构建号，fpk 升级后页面自动刷新到新版。
 watch(() => statusStore.realtimeReconnectCount, (count) => {
   if (count <= 0)
     return
@@ -1453,7 +1494,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
 <template>
   <div class="settings-page page-stack">
     <div class="settings-content">
-      <PageTabs :value="activeTab" @update:value="setActiveTab">
+      <PageTabs v-if="!strategyPage" :value="activeTab" @update:value="setActiveTab">
         <NTab v-for="tab in visibleTabs" :key="tab.key" :name="tab.key">
           <span class="inline-flex items-center gap-2">
             <span :class="tab.icon" />
@@ -1642,8 +1683,8 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
         </div>
 
         <!-- 策略设置 -->
-        <div v-else-if="activeTab === 'strategy' && !inRanch" class="space-y-4">
-          <div class="flex items-center justify-between">
+        <div v-else-if="(activeTab === 'strategy' || strategyPage) && !inRanch" class="space-y-4">
+          <div v-if="!strategyPage" class="flex items-center justify-between">
             <h3 class="flex items-center gap-2 text-lg text-gray-900 font-bold dark:text-gray-100">
               <div class="i-fas-cog text-lg" />
               策略设置
@@ -1663,7 +1704,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
             <p>{{ currentAccountId ? '账号设置加载失败，请切换账号或刷新页面重试' : '请先选择账号' }}</p>
           </div>
 
-          <div v-else class="space-y-4">
+          <div v-else class="space-y-4" :class="{ 'farm-card rounded-2xl p-4': strategyPage }">
             <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
               <BaseSelect
                 v-model="localStrategySettings.plantingStrategy"
@@ -1719,7 +1760,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
                       背包种子优先顺序
                     </div>
                     <p class="mt-1 text-xs text-amber-700/90 dark:text-amber-300/90">
-                      先按下方顺序消耗背包中的 1x1 / 2x2 种子；背包种子不足时，再按“第二优先策略”补种。切换第二优先策略或重置时会据此重新排序。
+                      按下方顺序先用背包里的种子，不够时再按第二优先策略补种。
                     </p>
                     <p class="mt-1 text-xs text-amber-700/90 dark:text-amber-300/90">
                       配了土地限制的种子会先占用它能种的地块，再由不限制的种子使用剩余空地。
@@ -1743,7 +1784,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
                 <div v-else-if="bagSeeds.length === 0" class="py-4 text-center text-sm text-amber-700 dark:text-amber-300">
                   背包中暂无 1x1 / 2x2 种子
                 </div>
-                <!-- [fnos-fork] FnosSortableList：按住手柄拖动排序（鼠标/触屏），序号可直接改 -->
+                <!-- FnosSortableList：按住手柄拖动排序（鼠标/触屏），序号可直接改 -->
                 <FnosSortableList
                   v-else
                   v-slot="fnosSort"
@@ -1899,7 +1940,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
                 :loading="strategySaving"
                 @click="saveStrategySettings"
               >
-                保存策略设置
+                {{ strategyPage ? '保存策略' : '保存策略设置' }}
               </BaseButton>
             </div>
           </div>
@@ -1933,18 +1974,19 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
             :in-ranch="inRanch"
             :fertilizer-land-type-options="fertilizerLandTypeOptions"
             :fertilizer-options="fertilizerOptions"
+            :account-id="currentAccountId || ''"
             @save="saveAutomationSettings"
           />
         </div>
 
-        <!-- [fnos-fork] 大小号协作（大号/小号、不偷大号、只给大号放捣乱，组件内自带标题与保存） -->
+        <!-- 大小号协作（大号/小号、不偷大号、只给大号放捣乱，组件内自带标题与保存） -->
         <FnosForkSettings
           v-else-if="activeTab === 'fnos-coop'"
           section="coop"
           :account-id="currentAccountId"
           :account-name="currentAccountName"
         />
-        <!-- [fnos-fork] 活动设置（2026-11-15 奶茶 fork 功能下架后只显示「当前没有进行中的活动」占位） -->
+        <!-- 活动设置（2026-11-15 奶茶扩展功能下架后只显示「当前没有进行中的活动」占位） -->
         <FnosForkSettings
           v-else-if="activeTab === 'fnos-alt'"
           section="activity"
@@ -2200,14 +2242,25 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
                   @save-channel="handleSaveChannel"
                 />
 
-                <!-- [fnos-fork] Bark 重要警告 -->
+                <!-- Bark 重要警告 -->
                 <div v-if="hasBarkChannel" class="mt-3 flex flex-col gap-1">
                   <BaseSwitch
                     v-model="localOffline.barkCritical"
                     label="Bark 下线提醒静音也提醒（重要警告）"
                   />
                   <p class="text-xs text-gray-500 leading-relaxed dark:text-gray-400">
-                    开启后 Bark 渠道的下线提醒以「重要警告」发送（音量 5、铃声持续约 30 秒），手机静音或勿扰时也会响铃；「测试已启用渠道」同样按此设置发送；其他通知类型和其他渠道不受影响。需在 iPhone「设置 → 通知 → Bark」里允许「重要警告」。改动后点「保存通知设置」生效。
+                    开启后 Bark 下线提醒在静音或勿扰时也会响，需在 iPhone 里允许 Bark 的「重要警告」。
+                  </p>
+                </div>
+
+                <!-- 不认识的菜：复用已配置的 Bark，不另开渠道 -->
+                <div class="mt-3 flex flex-col gap-1">
+                  <BaseSwitch
+                    v-model="localOffline.unknownCropBark"
+                    label="发现不认识的菜时用 Bark 通知"
+                  />
+                  <p class="text-xs text-gray-500 leading-relaxed dark:text-gray-400">
+                    发现对照表里没有的作物或种子时，用已配置的 Bark 对每个未知 id 通知一次。
                   </p>
                 </div>
 

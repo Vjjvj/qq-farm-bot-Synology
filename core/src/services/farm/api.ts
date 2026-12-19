@@ -50,10 +50,13 @@ async function getAllLands(): Promise<any> {
     if (reply.operation_limits && onOperationLimitsUpdate) {
         onOperationLimitsUpdate(reply.operation_limits);
     }
+    try {
+        require('./rabbit-click').scheduleOwnFarmRabbitClick(reply, 'all_lands');
+    } catch { /* 点击兔子失败不影响读地 */ }
     return reply;
 }
 
-// [fnos-fork] 大号/小号：小号只收部分地块时需 isAll=false，避免“全部收获”把留给大号的地也收掉（上游 #185 起同样用 isAll 参数）。
+// 大号/小号：小号只收部分地块时需 isAll=false，避免“全部收获”把留给大号的地也收掉（功能 #185 起同样用 isAll 参数）。
 async function harvest(landIds: number[], isAll = true): Promise<any> {
     const state = getUserState();
     const body = types.HarvestRequest.encode(types.HarvestRequest.create({

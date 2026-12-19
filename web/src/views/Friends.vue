@@ -14,7 +14,7 @@ import { computed, ref, watch } from 'vue'
 import { getApiErrorMessage } from '@/api'
 import CareerHarvestSteal from '@/components/CareerHarvestSteal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
-// [fnos-fork] 好友土地详情与自己农场共用 6×4 方块（FarmLandCard + FnosLandGrid）
+// 好友土地详情与自己农场共用 6×4 方块（FarmLandCard + FnosLandGrid）
 import LandCard from '@/components/FarmLandCard.vue'
 import FnosLandGrid from '@/components/fnos/FnosLandGrid.vue'
 import PageTabs from '@/components/PageTabs.vue'
@@ -22,7 +22,7 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { useFnosTimetable } from '@/composables/useFnosTimetable' // [fnos-fork] 2026-11-17 还多久可偷
+import { useFnosTimetable } from '@/composables/useFnosTimetable' // 2026-11-17 还多久可偷
 import { useAccountStore } from '@/stores/account'
 import { useFriendStore } from '@/stores/friend'
 import { useStatusStore } from '@/stores/status'
@@ -35,7 +35,7 @@ const friendStore = useFriendStore()
 const statusStore = useStatusStore()
 const toast = useToastStore()
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
-// [fnos-fork] 2026-11-17 好友时间表「还多久可偷」列：每 30 秒读一次，每秒倒计时
+// 2026-11-17 好友时间表「还多久可偷」列：每 30 秒读一次，每秒倒计时
 const { rows: fnosTtRows, now: fnosTtNow } = useFnosTimetable(currentAccountId)
 function fnosTtCell(friend: any) {
   return fnosFarmCountdown(fnosTtRows.value[String(friend?.gid)], fnosTtNow.value, friendCanSteal(friend))
@@ -1083,7 +1083,7 @@ async function handleBatchAddKnownFriendGids() {
                 </div>
                 <div class="friend-tags">
                   <span v-if="getFriendLevel(friend) > 0" class="f-tag f-tag--level">Lv.{{ getFriendLevel(friend) }}</span>
-                  <!-- [fnos-fork] 2026-11-17 还多久可偷（成熟倒计时） -->
+                  <!-- 2026-11-17 还多久可偷（成熟倒计时） -->
                   <span class="f-tag f-tag--tt" :class="{ 'f-tag--tt-ready': fnosTtCell(friend).ready, 'f-tag--tt-counting': fnosTtCell(friend).counting }" :title="fnosTtCell(friend).title" data-testid="fnos-tt-farm">
                     <span class="i-carbon-time" />{{ fnosTtCell(friend).counting ? `还多久可偷 ${fnosTtCell(friend).text}` : fnosTtCell(friend).text }}
                   </span>
@@ -1220,7 +1220,7 @@ async function handleBatchAddKnownFriendGids() {
                             其中 {{ selectedInteractionItem.saleConditionSatisfiedCount }} 个已满足游戏配置中的出售条件，可能已过活动或有效期，使用时可能失败。
                           </div>
                           <div class="mt-1 text-gray-600 dark:text-gray-300">
-                            仅可选择生长期作物。
+                            {{ selectedInteractionItem.targetKind === 'farm' ? '作用于好友农场整体，无需选择地块。' : '仅可选择生长期作物。' }}
                           </div>
                         </div>
                       </div>
@@ -1250,7 +1250,7 @@ async function handleBatchAddKnownFriendGids() {
                   </template>
                   <div v-else class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                     <span class="i-carbon-information" />
-                    背包中暂无可用于好友土地的特殊互动道具。
+                    背包中暂无可用于好友农场的特殊互动道具。
                   </div>
                 </div>
 
@@ -1650,7 +1650,7 @@ async function handleBatchAddKnownFriendGids() {
   background: var(--ui-violet-soft);
 }
 
-/* [fnos-fork] 2026-11-17 好友时间表「还多久可偷」：倒计时 / 可偷高亮 */
+/* 2026-11-17 好友时间表「还多久可偷」：倒计时 / 可偷高亮 */
 .f-tag--tt {
   color: var(--ui-muted);
   background: var(--ui-surface-soft);

@@ -5,10 +5,11 @@ const sharedState = require('./shared-state');
 const { assertEmailClaimHour } = require('../../utils/hour-of-day');
 const { normalizeRanchSetting, migrateRanchMarketAutomation } = require('../../config/ranch-automation');
 const { readKnownFriendGidsCache, writeKnownFriendGidsCache } = require('./gid-cache');
-// [fnos-fork] 大号/小号
+// 大号/小号
 const { normalizeFnosAltAccount } = require('../../services/farm/fnos-alt-account');
-// [fnos-fork] 图鉴奖励领取 / 自动完成图鉴（奶茶 fork 功能已于 2026-11-15 下架）
+// 图鉴奖励领取 / 自动完成图鉴（奶茶扩展功能已于 2026-11-15 下架）
 const { normalizeFnosIllustratedAuto } = require('../../services/fnos-illustrated-auto');
+const { normalizeFnosQiongniangAuto } = require('../../services/fnos-qiongniang-activity');
 
 const {
     globalConfig,
@@ -107,6 +108,7 @@ function getConfigSnapshot(accountId?: unknown): AccountConfig & { ui: typeof gl
         friendsListCacheTtlSec: cfg.friendsListCacheTtlSec,
         friendBlacklist: [...(cfg.friendBlacklist || [])],
         ranchFriendBlacklist: [...(cfg.ranchFriendBlacklist || [])],
+        friendRabbitTargetGids: [...(cfg.friendRabbitTargetGids || [])],
         plantBlacklist: [...(cfg.plantBlacklist || [])],
         stealDelaySeconds: Math.max(0, Math.min(300, Number(cfg.stealDelaySeconds) || 0)),
         plantOrderRandom: !!cfg.plantOrderRandom,
@@ -126,13 +128,17 @@ function getConfigSnapshot(accountId?: unknown): AccountConfig & { ui: typeof gl
         autoAcceptHarvestStealEnabled: !!cfg.autoAcceptHarvestStealEnabled,
         autoAcceptHarvestStealHarvest: cfg.autoAcceptHarvestStealHarvest,
         autoAcceptHarvestStealSteal: cfg.autoAcceptHarvestStealSteal,
-        // [fnos-fork] 大号/小号
+        // 大号/小号
         fnosAltAccount: { ...cfg.fnosAltAccount },
-        fnosIllustratedAuto: { ...cfg.fnosIllustratedAuto }, // [fnos-fork] 图鉴奖励领取 / 自动完成图鉴
-        fnosStealRatio: { ...cfg.fnosStealRatio }, // [fnos-fork] 偷收比
-        fnosQuietPriority: { ...cfg.fnosQuietPriority }, // [fnos-fork] 自己收菜优先 / 空闲时只保留心跳
-        fnosRanch: { ...cfg.fnosRanch }, // [fnos-fork] 2026-11-16 牧场增强
-        fnosGrassLands: { ...cfg.fnosGrassLands }, // [fnos-fork] 2026-11-16 最后 X 块地只种牧草
+        fnosIllustratedAuto: { ...cfg.fnosIllustratedAuto }, // 图鉴奖励领取 / 自动完成图鉴
+        fnosQiongniangAuto: { ...cfg.fnosQiongniangAuto },
+        fnosStealRatio: { ...cfg.fnosStealRatio }, // 偷收比
+        fnosQuietPriority: { ...cfg.fnosQuietPriority }, // 自己收菜优先 / 空闲时只保留心跳
+        fnosRanch: { ...cfg.fnosRanch }, // 2026-11-16 牧场增强
+        fnosGrassLands: { ...cfg.fnosGrassLands }, // 2026-11-16 最后 X 块地只种牧草
+        // 2026-12-10 节令日历。未单独保存过时不带这个字段，读取回退到 fnosRanch
+        ...(cfg.fnosSolar ? { fnosSolar: { ...cfg.fnosSolar } } : {}),
+        travelAuto: cfg.travelAuto !== false,
         ui: { ...globalConfig.ui },
     } as any;
 }
@@ -199,6 +205,10 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
 
     if (Array.isArray(cfg.friendBlacklist)) {
         next.friendBlacklist = cfg.friendBlacklist.map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
+    }
+
+    if (Array.isArray(cfg.friendRabbitTargetGids)) {
+        next.friendRabbitTargetGids = normalizeKnownFriendGids(cfg.friendRabbitTargetGids);
     }
 
     if (Array.isArray(cfg.ranchFriendBlacklist)) {
@@ -305,11 +315,11 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
         );
     }
 
-    // [fnos-fork] 大号/小号
+    // 大号/小号
     if (cfg.fnosAltAccount !== undefined && cfg.fnosAltAccount !== null) {
         next.fnosAltAccount = normalizeFnosAltAccount(cfg.fnosAltAccount, next.fnosAltAccount);
     }
-    // [fnos-fork] 图鉴奖励自动领取 / 自动完成图鉴
+    // 图鉴奖励自动领取 / 自动完成图鉴
     if (cfg.fnosIllustratedAuto !== undefined && cfg.fnosIllustratedAuto !== null) {
         const beforeIll = JSON.stringify(next.fnosIllustratedAuto || null);
         next.fnosIllustratedAuto = normalizeFnosIllustratedAuto(cfg.fnosIllustratedAuto, next.fnosIllustratedAuto);
@@ -317,25 +327,43 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
             try { require('../../services/fnos-illustrated-auto').onFnosIllustratedAutoConfigChanged(); } catch { /* ignore */ }
         }
     }
-    // [fnos-fork] 2026-11-16 牧场增强（等大号、图鉴、轮换值守、好友牧场）
+    if (cfg.fnosQiongniangAuto !== undefined && cfg.fnosQiongniangAuto !== null) {
+        const beforeQiongniang = JSON.stringify(next.fnosQiongniangAuto || null);
+        next.fnosQiongniangAuto = normalizeFnosQiongniangAuto(cfg.fnosQiongniangAuto, next.fnosQiongniangAuto);
+        if (JSON.stringify(next.fnosQiongniangAuto) !== beforeQiongniang) {
+            try { require('../../services/fnos-qiongniang-activity').onFnosQiongniangConfigChanged(); } catch { /* ignore */ }
+        }
+    }
+    // 2026-11-16 牧场增强（等大号、图鉴、轮换值守、好友牧场）
     if (cfg.fnosRanch !== undefined && cfg.fnosRanch !== null) {
         const beforeYishu = !!(next.fnosRanch && next.fnosRanch.yishuAutoClaimSeed);
-        const beforeSolar = `${!!(next.fnosRanch && next.fnosRanch.solarAutoClaim)}|${!!(next.fnosRanch && next.fnosRanch.solarAutoAnswer)}`;
+        const beforeLegacySolar = `${!!(next.fnosRanch && next.fnosRanch.solarAutoClaim)}|${!!(next.fnosRanch && next.fnosRanch.solarAutoAnswer)}`;
+        const hadFnosSolar = !!(next.fnosSolar && typeof next.fnosSolar === 'object');
         next.fnosRanch = require('../../services/ranch/fnos-ranch').normalizeFnosRanch(cfg.fnosRanch, next.fnosRanch);
-        // [fnos-fork] 2026-12-09 以薯换福开关变化后尽快检查一次
+        // 2026-12-09 以薯换福开关变化后尽快检查一次
         if (!!next.fnosRanch.yishuAutoClaimSeed !== beforeYishu) {
             try { require('../../services/fnos-yishu-activity').onFnosYishuConfigChanged(); } catch { /* ignore */ }
         }
-        // [fnos-fork] 2026-12-09 节令日历开关变化后尽快检查一次
-        if (`${!!next.fnosRanch.solarAutoClaim}|${!!next.fnosRanch.solarAutoAnswer}` !== beforeSolar) {
+        // 2026-12-10 节令开关已迁到 fnosSolar。还没单独保存过时，旧字段变化仍要唤醒调度。
+        if (!hadFnosSolar && cfg.fnosSolar == null && `${!!next.fnosRanch.solarAutoClaim}|${!!next.fnosRanch.solarAutoAnswer}` !== beforeLegacySolar) {
             try { require('../../services/fnos-solar-auto').onFnosSolarConfigChanged(); } catch { /* ignore */ }
         }
     }
-    // [fnos-fork] 2026-11-16 最后 X 块地只种牧草
+    // 2026-12-10 节令日历（农场「设置 → 自动控制」）。牧场保存不带这个字段，因此不会盖掉。
+    if (cfg.fnosSolar !== undefined && cfg.fnosSolar !== null) {
+        const solar = require('../../services/fnos-solar-auto');
+        const before = solar.resolveSolarSwitches(next);
+        next.fnosSolar = solar.normalizeFnosSolar(cfg.fnosSolar);
+        const after = solar.resolveSolarSwitches(next);
+        if (`${before.claim}|${before.answer}` !== `${after.claim}|${after.answer}`) {
+            try { solar.onFnosSolarConfigChanged(); } catch { /* ignore */ }
+        }
+    }
+    // 2026-11-16 最后 X 块地只种牧草
     if (cfg.fnosGrassLands !== undefined && cfg.fnosGrassLands !== null) {
         next.fnosGrassLands = require('../../services/farm/fnos-grass-lands').normalizeFnosGrassLands(cfg.fnosGrassLands, next.fnosGrassLands);
     }
-    // [fnos-fork] 偷收比
+    // 偷收比
     if (cfg.fnosStealRatio !== undefined && cfg.fnosStealRatio !== null) {
         const beforeSteal = JSON.stringify(next.fnosStealRatio || null);
         next.fnosStealRatio = require('../../services/friend/fnos-steal-ratio').normalizeFnosStealRatio(cfg.fnosStealRatio, next.fnosStealRatio);
@@ -344,9 +372,17 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
         }
     }
 
-    // [fnos-fork] 2026-11-16 自己收菜优先 / 空闲时只保留心跳
+    // 2026-11-16 自己收菜优先 / 空闲时只保留心跳
     if (cfg.fnosQuietPriority !== undefined && cfg.fnosQuietPriority !== null) {
         next.fnosQuietPriority = require('../../services/fnos-quiet-priority').normalizeFnosQuietPriority(cfg.fnosQuietPriority, next.fnosQuietPriority);
+    }
+
+    if (cfg.travelAuto !== undefined && cfg.travelAuto !== null) {
+        const beforeTravel = next.travelAuto !== false;
+        next.travelAuto = !!cfg.travelAuto;
+        if ((next.travelAuto !== false) !== beforeTravel) {
+            try { require('../../services/travel-activity').onTravelAutoConfigChanged(); } catch { /* ignore */ }
+        }
     }
 
     setAccountConfigSnapshot(accountId, next, persist);
@@ -459,6 +495,18 @@ function setFriendsListCacheTtlSec(accountId: unknown, sec: unknown): number {
 
 function getFriendBlacklist(accountId?: unknown): number[] {
     return [...(getAccountConfigSnapshot(accountId).friendBlacklist || [])];
+}
+
+function getFriendRabbitTargetGids(accountId?: unknown): number[] {
+    return [...(getAccountConfigSnapshot(accountId).friendRabbitTargetGids || [])];
+}
+
+function setFriendRabbitTargetGids(accountId: unknown, list: unknown[]): number[] {
+    const current = getAccountConfigSnapshot(accountId);
+    const next = normalizeAccountConfig(current, sharedState.accountFallbackConfig);
+    next.friendRabbitTargetGids = normalizeKnownFriendGids(list);
+    setAccountConfigSnapshot(accountId, next);
+    return [...next.friendRabbitTargetGids];
 }
 
 function setFriendBlacklist(accountId: unknown, list: unknown[]): number[] {
@@ -594,6 +642,8 @@ module.exports = {
     setFriendsListCacheTtlSec,
     getFriendBlacklist,
     setFriendBlacklist,
+    getFriendRabbitTargetGids,
+    setFriendRabbitTargetGids,
     addFriendToBlacklist,
     getRanchFriendBlacklist,
     setRanchFriendBlacklist,
