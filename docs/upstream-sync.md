@@ -90,6 +90,12 @@ git diff --name-only "$base" upstream/master   # 上游改过的文件
   ```
 
   这次两边序列完全一致（`pnpm install --frozen-lockfile` → web build → `build:contract` → `core build:ts`），所以零改动。反过来如果 `fnos/build.sh` 跟着换了，就要判断群晖是不是也该换——**判据是「群晖有没有用那个被换掉的入口」，不是「上游改了没有」**。
+- **2026-12-19（上游 `3c89268`，本仓库合并提交 `43f28d0`）**：交集 7 个文件，**5 个真冲突**（README、Sidebar.vue、微信登录的 service.ts / wx-login.test.js / diagnose-wx-login.js），`.gitignore` 与 `docs/wechat-connection.md` 自动合并。这批是 `2026.12.19` ~ `.4` 四个飞牛版本、24 个提交、234 个文件，全部是飞牛仓库自己的提交（含仓库内 PR #11 与 7 个 `cursor/*` 分支）。四条经验：
+
+  - **本地补丁被上游吸收时，用 patch-id 确认「是否同一份改动」，再决定取哪边**。本 fork 12-12 / 12-15 / 12-17 的三个微信 403 修复与上游 PR #11 的三个提交 `git patch-id --stable` 完全相同，`git diff master 41ce7d7 -- <四个微信文件>` 为空；上游 `9fdd0b9`（12-19.2，独立 PC qimei36 实时签发）又是在它之上的严格超集。所以这四个文件（含 docs）合并后与 `upstream/master` 零差异：三个冲突文件用 `--theirs`，`docs/wechat-connection.md` 自动合并。判断方法：`git show <本地提交> | git patch-id --stable` 对 `git log f4f5d1f..upstream/master` 逐个比；不要只看提交标题相似就丢本地版，也不要因为「本地改得更多」就硬留本地版。
+  - **`--ours` / `--theirs` 不是全面禁用，但只能用在「整份文件就是该取某一边」的场合**。README 与 Sidebar.vue 仍按第 5 节手工合成：README 以上游为底会把群晖安装/安全/目录全冲掉，所以 `git checkout --ours -- README.md` 之后按上游实际变化改写正文与同步说明；微信四件是内容等价或超集才取 `--theirs`。纯文案冲突的 README / Sidebar 永远不要整份取一边。
+  - **上游「去掉 fork 表述」的提交要确认没夹带行为改动**。`b1fc4cb` 改了 184 个文件（注释、日志文案、`ItemInfo.json`/`Plant.json` 的 `fnos_note` 说明字段），把改动行剥掉注释与空白后逐行比对，剩余差异只有注释/提示文案字符串，没有逻辑变化；`[fnos-fork]` 在 `core/src`、`web/src` 已 0 命中，`ranch_friend_mosquito: false` 的值没被顺手改回。另外上游 README 新增的「云端对照数据 token 打包时注入」只对飞牛成立：`synology/build.sh` 不传 `--define:__FARM_DATA_TOKEN__`，实测群晖 esbuild 产物里保留 `typeof __FARM_DATA_TOKEN__` 兜底，云端同步关闭，已在根 README 写明。
+  - **新自动化默认开要逐个实测默认值并写进「升级前要知道」**。这批新增的 `fnosQiongniangAuto`、`travelAuto`、`friend_rabbit`、`farm_rabbit_click`、`unknownCropBark` 都是新字段且默认 `true`，老配置缺键即生效；其中自动酿造/旅行会消耗背包果实、食物、玩具，放小兔子会消耗小兔子道具。只有节令日历（`fnosSolar`）是旧开关换位置，`resolveSolarSwitches` 对老配置回退 `fnosRanch` 旧值，实测 `false/false` 仍为关。验证方式：`node -e` 调 `dist/models/store/shared-state` 的 `cloneAccountConfig({...})` 与对应 `normalize*` / `resolve*` 纯函数，比只读源码可靠。
 - **2026-11-22（上游 `eef0d5e`，本仓库 `0f2db49`）**：交集只有 `README.md`，**自动合并成功、零冲突**。这次和 11-16、11-17 那两次「上游一动这段就必撞」不同，值得把区别记下来：上游改的是 README **正文里的产品描述**（把「牧场有今日牧场汇总」改成「农场、牧场各有今日农场 / 今日牧场汇总」），而我们每次动的都在**末尾的「上游同步说明」章节**。两处相距上百行，`git merge` 按 hunk 分开处理，自然不撞。所以上一节那条「上游动这段就必撞」的准确说法是：**只要两边落在同一个 hunk 才必撞，动没动 README 本身不是判据**。
 
   这次要额外做一步：**上游改产品描述时，要读一遍它改的那句话，确认它是否说中了我们这边也同样成立的事实**。本次上游把「今日牧场」扩写成「今日农场 / 今日牧场」并补了「按北京时间 0 点切日」——这两个功能都来自飞牛 fork（`eb97f20`、`8043edf`），已经随 master 一起合进来了，所以那句话对我们同样成立，留着即可。反过来若上游描述的是飞牛独有的行为（如 Docker、端口、fpk 版本号），就必须改写成群晖的对应说法。
@@ -242,7 +248,7 @@ git status                              # 未合并的文件列在 Unmerged path
 git diff --name-only --diff-filter=U    # 只要文件名
 ```
 
-- 打开文件，找 `<<<<<<<` / `=======` / `>>>>>>>` 三行标记，把两段手工合成一段。**不要用 `git checkout --ours` / `--theirs`**——那会整段丢掉一边，`README.md` 和 `Sidebar.vue` 这种纯文案文件每次都会丢。
+- 打开文件，找 `<<<<<<<` / `=======` / `>>>>>>>` 三行标记，把两段手工合成一段。**纯文案文件（`README.md`、`Sidebar.vue`）不要用 `git checkout --ours` / `--theirs` 整份取一边**——那会整段丢掉另一边。整份取某一边只用于「已证明一边是另一边的超集或内容等价」的文件：2026-12-19 微信登录三件（service.ts、wx-login.test.js、diagnose-wx-login.js）经 patch-id 与逐文件 diff 确认本地三补丁与上游 PR #11 逐字节相同、上游 12-19.2 是严格超集，才用 `git checkout --theirs -- <三个文件>` 取上游；README 则是先 `git checkout --ours` 拿回完整群晖版，再按上游实际变化手工改写正文与同步说明。
 - 上游和我们改的是同一行 import 或同一组类名 → 两边都保留，合完用 `pnpm -C web typecheck` 确认没漏。这类情况在飞牛侧发生过两次，记在 `fnos/飞牛部署与变更说明.md`：`2026.11.3` 撞在 `core/src/core/worker.ts` 的 API 分发表，`2026.11.4` 撞在 `MilkTeaContent.vue` 的 import 行，两边都保留了。
 - 全部解完再 `git add <那个文件>`，然后 `git commit`（默认合并信息即可）。别用 `git commit -a`，也别为了过检 `--no-verify`。
 - 中途想收手：`git merge --abort`，工作区回到合并前。
