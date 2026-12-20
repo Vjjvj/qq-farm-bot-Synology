@@ -2,8 +2,7 @@ syntax = "proto3";
 
 package gamepb.travelpb;
 
-// 川蜀纪行宠物旅行。字段来自 2026-12-19 抓包，只定义已经看到的 RPC 与字段。
-// 返程领奖 RPC 本次未抓到，不在此猜测方法名。
+// 川蜀纪行宠物旅行。字段来自 2026-12-19 / 2026-12-20 真实抓包。
 
 message TravelEmptyRequest {}
 
@@ -14,6 +13,7 @@ message TravelItemStack {
 
 message TravelUnlockState {
     int64 unlocked = 1;
+    int64 exp = 2;
 }
 
 message TravelPetMood {
@@ -23,7 +23,7 @@ message TravelPetMood {
 
 message TravelPetStatus {
     int64 pet_id = 1;
-    int64 status = 2; // 0 空闲，1 已放物品准备出发，2 旅行中
+    int64 status = 2; // 0 空闲，1 已放物品准备出发，2 旅行中，3 已返程待结算领奖
 }
 
 message TravelPets {
@@ -40,7 +40,32 @@ message TravelPlacedItems {
     TravelItemStack gear = 2;
 }
 
-message TravelPendingSlot {}
+message TravelSettleItem {
+    int64 id = 1;
+    int64 count = 2;
+}
+
+message TravelSettleRewardPayload {
+    TravelSettleItem item = 1;
+    int64 flag = 2;
+}
+
+message TravelSettleRewardEntry {
+    int64 reward_type = 1;
+    TravelSettleRewardPayload payload = 2;
+}
+
+message TravelSettleReward {
+    bytes field_3 = 3;
+    repeated TravelSettleRewardEntry rewards = 4;
+    bytes field_6 = 6;
+}
+
+message TravelPendingSlot {
+    bytes level_bonus_ids = 1;
+    bytes map_node = 2;
+    bytes diary_ids = 3;
+}
 
 message TravelShopUnlock {
     int64 field_1 = 1;
@@ -71,6 +96,7 @@ message TravelInfo {
     TravelPets pets = 2;
     int64 busy = 3;
     TravelPlacedItems placed = 4;
+    TravelSettleReward settle = 5;
     TravelPendingSlot pending = 6;
     repeated TravelItemStack bag = 7;
     repeated TravelShopGoods shop = 8;
@@ -84,7 +110,11 @@ message GetTravelInfoReply {
     TravelInfo info = 1;
 }
 
-message TravelRedDot {}
+message TravelRedDot {
+    bytes level_bonus_ids = 1;
+    bytes map_node = 2;
+    bytes diary_ids = 3;
+}
 message GetTravelRedDotRequest {}
 message GetTravelRedDotReply {
     TravelRedDot red_dot = 1;
@@ -93,6 +123,32 @@ message GetTravelRedDotReply {
 message ClaimInitialItemRequest {}
 message ClaimInitialItemReply {
     TravelInfo info = 1;
+}
+
+message ClaimSettleRequest {}
+message ClaimSettleReply {
+    TravelInfo info = 1;
+    TravelSettleReward settle = 2;
+}
+
+message TravelLevelBonus {
+    int64 field_1 = 1;
+    int64 bonus = 2;
+}
+message GetTravelLevelBonusRequest {}
+message GetTravelLevelBonusReply {
+    TravelLevelBonus bonus = 1;
+}
+
+message TravelRedDotTarget {
+    int64 type = 1;
+    int64 id = 2;
+}
+message MarkRedDotRequest {
+    TravelRedDotTarget target = 1;
+}
+message MarkRedDotReply {
+    TravelPendingSlot pending = 1;
 }
 
 message PlaceItemRequest {

@@ -11,6 +11,7 @@ export {};
 const store = require('../../models/store');
 const { pushChannelError, sendPushChannels } = require('../../services/push');
 const { addOrUpdateAccount, deleteAccount } = store;
+const { bindWxLoginTaskDevice } = require('./wx-login-routes');
 const { findAccountByRef } = require('../../services/account-resolver');
 const { updateRuntimeConfig, getRuntimeConfig, getDefaultSystemConfig, getDevicePresets, getTimeZoneOptions } = require('../../config/config');
 
@@ -66,7 +67,10 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
     app.post('/api/accounts', async (req: Request, res: Response) => {
         try {
-            const rawBody = (req.body && typeof req.body === 'object') ? req.body : {};
+            const rawBody = (req.body && typeof req.body === 'object') ? { ...req.body } : {};
+            // 微信扫码新增账号：保存成功后把该扫码任务签发的设备绑定到账号
+            const wxLoginTaskId = typeof rawBody.wxLoginTaskId === 'string' ? rawBody.wxLoginTaskId.trim() : '';
+            delete rawBody.wxLoginTaskId;
             const requestedName = typeof rawBody.name === 'string' ? rawBody.name.trim() : '';
             const body = typeof rawBody.name === 'string' ? { ...rawBody, name: requestedName } : rawBody;
             if (!requestedName) {
@@ -125,6 +129,10 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             } else if (wasRunning && !onlyRemarkChanged) {
                 // 如果是更新，且之前在运行，且不是仅修改备注，则重启
                 await ctx.provider.restartAccount(payload.id);
+            }
+            if (wxLoginTaskId) {
+                const boundId = isUpdate ? String(payload.id) : String((data.accounts.at(-1) || {}).id || '');
+                if (boundId) await bindWxLoginTaskDevice(wxLoginTaskId, boundId);
             }
             res.json({ ok: true, data });
         } catch (e: any) {

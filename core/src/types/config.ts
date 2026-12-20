@@ -41,6 +41,9 @@ export interface AutomationConfig extends RanchAutomationConfig {
   mystery_shop_allow_diamond: boolean;
   mystery_shop_arrival_notify: boolean;
   mystery_shop_purchase_notify: boolean;
+  rare_seed_auto_buy: boolean;
+  dog_food_auto_feed: boolean;
+  dog_food_auto_buy: boolean;
   sell: boolean;
   fertilizer: FertilizerMode;
   fertilizer_multi_season: boolean;

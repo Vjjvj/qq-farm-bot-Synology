@@ -142,6 +142,9 @@ async function submitPendingQrAccount(platform: 'wx' | 'qq') {
   }
 
   const payload: any = { name, code, platform, loginType: 'manual' }
+  // 微信扫码新增账号：带上扫码任务 ID，后端据此把本次签发的设备绑定到新账号
+  if (platform === 'wx' && wxTaskId.value)
+    payload.wxLoginTaskId = wxTaskId.value
   const saved = await addAccount(payload, !!props.editData)
   if (!saved && props.show && activeLoginTab.value === `${platform}_qr`) {
     if (platform === 'wx')
@@ -357,7 +360,12 @@ async function startWxLogin() {
   const flowVersion = wxFlowVersion
   wxLoading.value = true
   try {
-    const response = await api.post('/api/wx-login/tasks', { app_id: 'wx5306c5978fdb76e4' })
+    // 已有账号重新扫码：带上 accountId，复用该账号绑定的设备；新增账号不传，签发独立临时设备
+    const reloginAccountId = props.editData?.id !== undefined && props.editData?.id !== null ? String(props.editData.id).trim() : ''
+    const response = await api.post('/api/wx-login/tasks', {
+      app_id: 'wx5306c5978fdb76e4',
+      ...(reloginAccountId ? { accountId: reloginAccountId } : {}),
+    })
     const task = response.data?.data
     const taskId = String(task?.task_id || '')
     if (!taskId)

@@ -31,11 +31,11 @@ const TRAVEL_TOY_IDS = new Set([
     70110000, 70110001, 70110003, 70110004, 70110008,
 ]);
 
-/** 返程领奖预留：抓到 RPC 后再填 method，当前禁止猜测。 */
+/** 返程领奖 RPC（2026-12-20 抓包确认：TravelService.ClaimSettle）。 */
 const TRAVEL_RETURN_CLAIM = {
-    ready: false,
+    ready: true,
     service: TRAVEL_SERVICE,
-    method: '',
+    method: 'ClaimSettle',
 };
 
 const rt: {
@@ -116,13 +116,21 @@ function anyPetStatus(info: any, status: number): boolean {
 }
 
 function unknownPetStatus(info: any): boolean {
-    return petStatuses(info).some(row => row.status !== 0 && row.status !== 1 && row.status !== 2);
+    return petStatuses(info).some(row => row.status !== 0 && row.status !== 1 && row.status !== 2 && row.status !== 3);
 }
 
-function pendingSlotFilled(info: any): boolean {
-    const pending = info?.pending;
-    if (!pending || typeof pending !== 'object') return false;
-    return Object.keys(pending).length > 0;
+function hasPendingSettle(info: any): boolean {
+    const settle = info?.settle;
+    if (!settle || typeof settle !== 'object') return false;
+    if (Array.isArray(settle.rewards) && settle.rewards.length > 0) return true;
+    return false;
+}
+
+function hasLevelBonusRedDot(info: any): boolean {
+    const raw = info?.pending?.level_bonus_ids;
+    if (!raw) return false;
+    if (Buffer.isBuffer(raw) || raw instanceof Uint8Array) return raw.length > 0;
+    return String(raw).length > 0;
 }
 
 function isTraveling(info: any): boolean {
@@ -130,10 +138,9 @@ function isTraveling(info: any): boolean {
 }
 
 function isAwaitingReturnClaim(info: any, serverSec: number): boolean {
-    if (unknownPetStatus(info)) return true;
+    if (anyPetStatus(info, 3) || hasPendingSettle(info) || unknownPetStatus(info)) return true;
     const returnAt = num(info?.pets?.return_at);
     if (anyPetStatus(info, 2) && returnAt > 0 && serverSec >= returnAt) return true;
-    if (pendingSlotFilled(info) && !isTraveling(info)) return true;
     return false;
 }
 
@@ -227,14 +234,17 @@ async function claimInitialItem(): Promise<any> {
 
 async function placeTravelItem(foodId: number, gearId: number, petId: number): Promise<any> {
     const { types } = require('../utils/proto');
-    return sendTravel('PlaceItem', types.PlaceItemRequest, {
+    const payload: Record<string, any> = {
         food: { item_id: foodId, count: 1 },
-        gear: { item_id: gearId, count: 1 },
         pet_id: petId,
         field_4: 0,
         field_5: 0,
         field_6: '',
-    });
+    };
+    if (gearId > 0) {
+        payload.gear = { item_id: gearId, count: 1 };
+    }
+    return sendTravel('PlaceItem', types.PlaceItemRequest, payload);
 }
 
 async function listActivities(): Promise<any> {
@@ -256,12 +266,42 @@ async function claimBattlePass(activityId: string): Promise<any> {
     return types.ActivityOperateReply.decode(response.body);
 }
 
+function settleRewardText(settle: any): string {
+    const entries = Array.isArray(settle?.rewards) ? settle.rewards : [];
+    const items = entries
+        .map((entry: any) => entry?.payload?.item)
+        .filter((item: any) => item && num(item.id) > 0 && num(item.count) > 0);
+    return itemText(items);
+}
+
 /**
- * 返程领奖预留入口。RPC 未抓到前直接返回，不发送任何猜测请求。
+ * 返程结算领奖（TravelService.ClaimSettle）。
  */
-async function claimTravelReturnReward(_info?: any): Promise<boolean> {
-    if (!TRAVEL_RETURN_CLAIM.ready || !TRAVEL_RETURN_CLAIM.method) return false;
-    return false;
+async function claimTravelReturnReward(_info?: any): Promise<{ claimed: boolean; info: any; settle: any }> {
+    if (!TRAVEL_RETURN_CLAIM.ready || !TRAVEL_RETURN_CLAIM.method) {
+        return { claimed: false, info: null, settle: null };
+    }
+    const { types } = require('../utils/proto');
+    const reply = await sendTravel('ClaimSettle', types.ClaimSettleRequest, {});
+    return {
+        claimed: true,
+        info: reply?.info || null,
+        settle: reply?.settle || null,
+    };
+}
+
+async function checkTravelLevelBonus(info: any): Promise<boolean> {
+    if (!hasLevelBonusRedDot(info)) return false;
+    try {
+        const { types } = require('../utils/proto');
+        await sendTravel('GetTravelLevelBonus', types.GetTravelLevelBonusRequest, {});
+        const raw = info?.pending?.level_bonus_ids;
+        const firstId = (Buffer.isBuffer(raw) || raw instanceof Uint8Array) && raw.length > 0 ? raw[0] : 101;
+        await sendTravel('MarkRedDot', types.MarkRedDotRequest, { target: { type: 1, id: firstId } }).catch(() => null);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 function scheduleTravelFollowUp(delayMs: number): void {
@@ -273,8 +313,8 @@ function scheduleTravelFollowUp(delayMs: number): void {
     } catch { /* ignore */ }
 }
 
-async function runTravelTick(nowMs: number = Date.now(), options: { force?: boolean } = {}): Promise<{ claimedInitial: boolean; placed: boolean; claimedPass: boolean; skippedTravel: boolean; awaitingReturn: boolean }> {
-    const result = { claimedInitial: false, placed: false, claimedPass: false, skippedTravel: false, awaitingReturn: false };
+async function runTravelTick(nowMs: number = Date.now(), options: { force?: boolean } = {}): Promise<{ claimedInitial: boolean; claimedReturn: boolean; placed: boolean; claimedPass: boolean; skippedTravel: boolean; awaitingReturn: boolean }> {
+    const result = { claimedInitial: false, claimedReturn: false, placed: false, claimedPass: false, skippedTravel: false, awaitingReturn: false };
     if (!readEnabled()) return result;
     if (!options.force && nowMs < rt.nextAt) return result;
 
@@ -335,10 +375,20 @@ async function runTravelTick(nowMs: number = Date.now(), options: { force?: bool
 
         if (isAwaitingReturnClaim(info, serverSec)) {
             result.awaitingReturn = true;
-            await claimTravelReturnReward(info);
-            logOnce('川蜀纪行：宠物已返程，旅行奖励领取协议尚未抓到，已跳过自动领取', { result: 'pending' });
-            rt.travelNextAt = nowMs + CHECK_INTERVAL_MS;
-            return result;
+            const settled = await claimTravelReturnReward(info);
+            if (settled.claimed) {
+                result.claimedReturn = true;
+                const rewardSummary = settleRewardText(settled.settle || info?.settle);
+                rt.lastLog = '';
+                log(`川蜀纪行：返程结算奖励已领取${rewardSummary ? `：${rewardSummary}` : ''}`, { result: 'ok' });
+                info = settled.info || await getTravelInfo();
+                await checkTravelLevelBonus(info);
+            } else {
+                rt.travelNextAt = nowMs + CHECK_INTERVAL_MS;
+                return result;
+            }
+        } else {
+            await checkTravelLevelBonus(info);
         }
 
         if (anyPetStatus(info, 2) || (num(info?.busy) === 1 && !anyPetStatus(info, 0) && !anyPetStatus(info, 1))) {
@@ -364,19 +414,21 @@ async function runTravelTick(nowMs: number = Date.now(), options: { force?: bool
             logOnce('川蜀纪行：旅行背包没有可用食物，暂不出发', { result: 'skip' });
             return result;
         }
-        if (!toy) {
-            logOnce('川蜀纪行：旅行背包没有可用装备，已抓包请求需要同时放置玩具，暂不出发', { result: 'skip' });
-            return result;
-        }
         if (!petId) {
             logOnce('川蜀纪行：没有空闲宠物，暂不出发', { result: 'skip' });
             return result;
         }
 
-        const placed = await placeTravelItem(food.item_id, toy.item_id, petId);
+        const toyId = toy ? toy.item_id : 0;
+        const placed = await placeTravelItem(food.item_id, toyId, petId);
         result.placed = true;
         rt.lastLog = '';
-        log(`川蜀纪行：已放置食物 ${food.item_id} 与玩具 ${toy.item_id}，宠物 ${petId} 出发旅行`, { result: 'ok' });
+        log(
+            toyId > 0
+                ? `川蜀纪行：已放置食物 ${itemName(food.item_id)} 与玩具 ${itemName(toyId)}，宠物 ${petId} 出发旅行`
+                : `川蜀纪行：已放置食物 ${itemName(food.item_id)}（无可用玩具），宠物 ${petId} 出发旅行`,
+            { result: 'ok' },
+        );
         info = placed?.info || info;
         const returnAt = num(info?.pets?.return_at);
         if (returnAt > serverSec) {

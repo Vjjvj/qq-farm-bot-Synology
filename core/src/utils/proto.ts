@@ -165,6 +165,10 @@ async function loadProto(): Promise<void> {
     types.ShopInfoReply = root.lookupType('gamepb.shoppb.ShopInfoReply');
     types.BuyGoodsRequest = root.lookupType('gamepb.shoppb.BuyGoodsRequest');
     types.BuyGoodsReply = root.lookupType('gamepb.shoppb.BuyGoodsReply');
+    types.RefreshShopInfoRequest = root.lookupType('gamepb.shoppb.RefreshShopInfoRequest');
+    types.RefreshShopInfoReply = root.lookupType('gamepb.shoppb.RefreshShopInfoReply');
+    types.RefreshShopBuyRequest = root.lookupType('gamepb.shoppb.RefreshShopBuyRequest');
+    types.RefreshShopBuyReply = root.lookupType('gamepb.shoppb.RefreshShopBuyReply');
     types.GetMonthCardInfosRequest = root.lookupType('gamepb.mallpb.GetMonthCardInfosRequest');
     types.GetMonthCardInfosReply = root.lookupType('gamepb.mallpb.GetMonthCardInfosReply');
     types.ClaimMonthCardRewardRequest = root.lookupType('gamepb.mallpb.ClaimMonthCardRewardRequest');
@@ -349,6 +353,9 @@ async function loadProto(): Promise<void> {
         'GetTravelInfoRequest', 'GetTravelInfoReply',
         'GetTravelRedDotRequest', 'GetTravelRedDotReply',
         'ClaimInitialItemRequest', 'ClaimInitialItemReply',
+        'ClaimSettleRequest', 'ClaimSettleReply',
+        'GetTravelLevelBonusRequest', 'GetTravelLevelBonusReply',
+        'MarkRedDotRequest', 'MarkRedDotReply',
         'PlaceItemRequest', 'PlaceItemReply',
         'GetMapRequest', 'GetMapReply',
         'ListSentInvitesRequest', 'ListSentInvitesReply',

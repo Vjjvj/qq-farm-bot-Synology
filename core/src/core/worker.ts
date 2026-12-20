@@ -813,6 +813,8 @@ function startBusinessLoops(): void {
     require('../services/fnos-solar-auto').startFnosSolarAuto(workerScheduler, runExclusiveAutomationTask);
     require('../services/fnos-qiongniang-activity').startFnosQiongniang(workerScheduler, runExclusiveAutomationTask);
     require('../services/travel-activity').startTravelAuto(workerScheduler, runExclusiveAutomationTask);
+    require('../services/rare-seed-shop').startRareSeedAuto(workerScheduler, runExclusiveAutomationTask);
+    require('../services/dog-food-auto').startDogFoodAuto(workerScheduler, runExclusiveAutomationTask);
 }
 
 function runMysteryShopTick(): Promise<void> {

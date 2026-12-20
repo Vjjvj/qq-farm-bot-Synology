@@ -119,6 +119,22 @@ mock('utils/network', {
             net.info = travelInfo();
             return { body: types.ClaimInitialItemReply.encode({ info: net.info }).finish() };
         }
+        if (service === 'gamepb.travelpb.TravelService' && method === 'ClaimSettle') {
+            const settled = net.info.settle || { rewards: [{ reward_type: 5, payload: { item: { id: 1103, count: 240 } } }] };
+            net.info = travelInfo({
+                unlock: { unlocked: 2, exp: 40 },
+                pets: { statuses: [{ pet_id: 90003, status: 0 }] },
+                pending: { level_bonus_ids: Buffer.from([101]) },
+                bag: net.info.bag || [{ item_id: 8010011, count: 2 }],
+            });
+            return { body: types.ClaimSettleReply.encode({ info: net.info, settle: settled }).finish() };
+        }
+        if (service === 'gamepb.travelpb.TravelService' && method === 'GetTravelLevelBonus') {
+            return { body: types.GetTravelLevelBonusReply.encode({ bonus: { bonus: 500 } }).finish() };
+        }
+        if (service === 'gamepb.travelpb.TravelService' && method === 'MarkRedDot') {
+            return { body: types.MarkRedDotReply.encode({}).finish() };
+        }
         if (service === 'gamepb.travelpb.TravelService' && method === 'PlaceItem') {
             const req = types.PlaceItemRequest.decode(body);
             net.info = travelInfo({
@@ -130,7 +146,7 @@ mock('utils/network', {
                 },
                 placed: {
                     food: { item_id: Number(req.food.item_id), count: 1 },
-                    gear: { item_id: Number(req.gear.item_id), count: 1 },
+                    ...(req.gear && Number(req.gear.item_id) > 0 ? { gear: { item_id: Number(req.gear.item_id), count: 1 } } : {}),
                 },
                 bag: [
                     { item_id: 8010011, count: 2 },
@@ -169,6 +185,9 @@ test('旅行协议消息类型都已注册', async () => {
         'GetTravelInfoRequest', 'GetTravelInfoReply',
         'GetTravelRedDotRequest', 'GetTravelRedDotReply',
         'ClaimInitialItemRequest', 'ClaimInitialItemReply',
+        'ClaimSettleRequest', 'ClaimSettleReply',
+        'GetTravelLevelBonusRequest', 'GetTravelLevelBonusReply',
+        'MarkRedDotRequest', 'MarkRedDotReply',
         'PlaceItemRequest', 'PlaceItemReply',
         'GetMapRequest', 'GetMapReply',
         'ListSentInvitesRequest', 'ListSentInvitesReply',
@@ -261,22 +280,33 @@ test('通行证有可领档位时 Operate operate_type=76 一键领取', async (
     assert.equal(Number(req.operate_type), 76);
 });
 
-test('返程待领时只写日志，不猜测未抓到的领奖 RPC', async () => {
+test('返程待领(status=3)时自动 ClaimSettle 领奖、清等级红点并立即重新出发', async () => {
     reset();
     net.passState = 3;
     net.info = travelInfo({
         pets: {
-            statuses: [{ pet_id: 90003, status: 2 }],
-            return_at: clock.sec - 5,
+            statuses: [{ pet_id: 90003, status: 3 }],
         },
+        settle: {
+            rewards: [{ reward_type: 5, payload: { item: { id: 1103, count: 240 } } }],
+        },
+        bag: [{ item_id: 8010011, count: 2 }],
     });
     const result = await travel.runTravelTick(5e12, { force: true });
     assert.equal(result.awaitingReturn, true);
-    assert.equal(travel.TRAVEL_RETURN_CLAIM.ready, false);
-    assert.equal(travel.TRAVEL_RETURN_CLAIM.method, '');
-    assert.ok(!net.calls.some(c => /Claim|Collect|Reward/.test(c.method) && c.method !== 'ClaimInitialItem'));
-    assert.ok(logs.some(m => m.includes('旅行奖励领取协议尚未抓到')), logs.join('\n'));
-    assert.equal(await travel.claimTravelReturnReward(net.info), false);
+    assert.equal(result.claimedReturn, true);
+    assert.equal(result.placed, true);
+    assert.equal(travel.TRAVEL_RETURN_CLAIM.ready, true);
+    assert.equal(travel.TRAVEL_RETURN_CLAIM.method, 'ClaimSettle');
+    assert.ok(net.calls.some(c => c.method === 'ClaimSettle'));
+    assert.ok(net.calls.some(c => c.method === 'GetTravelLevelBonus'));
+    assert.ok(net.calls.some(c => c.method === 'MarkRedDot'));
+    const placeCall = net.calls.find(c => c.method === 'PlaceItem');
+    assert.ok(placeCall);
+    const placeReq = types.PlaceItemRequest.decode(placeCall.body);
+    assert.equal(Number(placeReq.food.item_id), 8010011);
+    assert.equal(placeReq.gear, null, '无玩具时省略 gear 字段仍可出发');
+    assert.ok(logs.some(m => m.includes('返程结算奖励已领取')), logs.join('\n'));
 });
 
 test('未到 30 级或活动未开时静默，不发旅行请求', async () => {

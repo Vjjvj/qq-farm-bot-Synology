@@ -43,9 +43,11 @@ const fertilizerLandTypeOptions = [
 const router = useRouter()
 const route = useRoute()
 /** 农场「策略」独立页：复用本页的策略设置与自动控制，合成一页、一个保存按钮（与牧场「策略」页一致） */
-const props = withDefaults(defineProps<{ strategyPage?: boolean }>(), { strategyPage: false })
-const strategyPage = computed(() => props.strategyPage && route.meta.gameSpace !== 'ranch')
-const inRanch = computed(() => route.meta.gameSpace === 'ranch')
+type StrategySection = 'strategy' | 'automation' | 'fnos-coop' | 'fnos-alt'
+const props = withDefaults(defineProps<{ strategyPage?: boolean, strategySection?: StrategySection }>(), { strategyPage: false, strategySection: 'strategy' })
+// 策略页嵌入时始终按农场侧逻辑渲染（牧场路由下也一样），牧场自己的策略由 RanchStrategy 负责
+const strategyPage = computed(() => props.strategyPage)
+const inRanch = computed(() => route.meta.gameSpace === 'ranch' && !props.strategyPage)
 const accountStore = useAccountStore()
 const settingStore = useSettingStore()
 const statusStore = useStatusStore()
@@ -56,17 +58,31 @@ const storedTab = localStorage.getItem('settings-active-tab')
 const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'fnos-coop', 'fnos-alt', 'system']
 // 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号与系统。
 // 飞牛版「大小号协作」「活动设置」两边通用，牧场设置页也保留；飞牛版牧场增强（fnosRanch）随后移到「牧场策略」页
-const ranchTabKeys: SettingsTab[] = ['account', 'fnos-coop', 'fnos-alt', 'system']
 const queryTab = String(route.query.tab || '')
 const storedInitialTab = settingsTabKeys.includes(queryTab as SettingsTab)
   ? queryTab as SettingsTab
   : storedTab === 'user' ? 'system' : (storedTab as SettingsTab) || 'account'
-const farmSettingsTab = (tab: string) => tab === 'strategy' ? 'account' : tab
-const initialTab = props.strategyPage ? 'strategy' : inRanch.value && !ranchTabKeys.includes(storedInitialTab) ? 'account' : farmSettingsTab(storedInitialTab) as SettingsTab
+// 「自动控制」「大小号协作」「活动设置」已移到「策略」页，设置页只剩账号管理与系统设置
+const settingsRemainingTabs: SettingsTab[] = ['account', 'system']
+const movedToStrategy: Record<string, string> = { 'strategy': 'farm', 'automation': 'automation', 'fnos-coop': 'fnos-coop', 'fnos-alt': 'fnos-alt' }
+function strategyRedirect(tab: string) {
+  const target = movedToStrategy[tab]
+  if (!target)
+    return null
+  // 牧场设置里原本没有「策略设置」「自动控制」，这两个保持原样忽略
+  if (inRanch.value && (tab === 'strategy' || tab === 'automation'))
+    return null
+  return { name: inRanch.value ? 'ranch-strategy' : 'farm-strategy', query: { tab: target } }
+}
+const initialTab = props.strategyPage
+  ? props.strategySection
+  : !settingsRemainingTabs.includes(storedInitialTab) ? 'account' : storedInitialTab
 const activeTab = ref<SettingsTab>(initialTab)
 
 watch(activeTab, (newTab) => {
   if (strategyPage.value)
+    return
+  if (!settingsRemainingTabs.includes(newTab))
     return
   localStorage.setItem('settings-active-tab', newTab)
   if (String(route.query.tab || '') !== newTab) {
@@ -80,15 +96,19 @@ watch(() => route.query.tab, (value) => {
   const nextTab = String(value || '')
   if (strategyPage.value)
     return
-  // 旧链接 settings?tab=strategy / tab=automation 转到农场「策略」页
-  if (!inRanch.value && nextTab === 'strategy') {
-    router.replace({ name: 'farm-strategy' })
+  // 旧链接 settings?tab=strategy / automation / fnos-coop / fnos-alt 转到「策略」页对应标签
+  const redirect = strategyRedirect(nextTab)
+  if (redirect) {
+    router.replace(redirect)
     return
   }
-  if (inRanch.value && !ranchTabKeys.includes(nextTab as SettingsTab))
-    return
-  if (settingsTabKeys.includes(nextTab as SettingsTab) && nextTab !== activeTab.value)
+  if (settingsRemainingTabs.includes(nextTab as SettingsTab) && nextTab !== activeTab.value)
     activeTab.value = nextTab as SettingsTab
+})
+
+watch(() => props.strategySection, (section) => {
+  if (strategyPage.value && section !== activeTab.value)
+    activeTab.value = section
 })
 
 const tabs = [
@@ -100,8 +120,8 @@ const tabs = [
   { key: 'system', label: '系统设置', icon: 'i-carbon-settings' },
 ] as const
 
-// 农场的「策略设置」「自动控制」已移到侧栏「策略」页
-const visibleTabs = computed(() => inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs.filter(tab => tab.key !== 'strategy'))
+// 「策略设置」「自动控制」「大小号协作」「活动设置」已移到侧栏「策略」页，设置页只保留账号管理与系统设置
+const visibleTabs = computed(() => tabs.filter(tab => settingsRemainingTabs.includes(tab.key)))
 
 function setActiveTab(value: string) {
   if (tabs.some(tab => tab.key === value))
@@ -170,8 +190,9 @@ const stoppedAccounts = computed(() => accounts.value.filter((acc: any) => !acc.
 const stoppedAccountsCount = computed(() => stoppedAccounts.value.length)
 
 onMounted(async () => {
-  if (!strategyPage.value && !inRanch.value && queryTab === 'strategy')
-    router.replace({ name: 'farm-strategy' })
+  const initialRedirect = strategyPage.value ? null : strategyRedirect(queryTab)
+  if (initialRedirect)
+    router.replace(initialRedirect)
   await accountStore.fetchAccounts()
   if (!currentAccountId.value && accounts.value.length > 0 && accounts.value[0]) {
     accountStore.selectAccount(String(accounts.value[0].id))
@@ -943,6 +964,9 @@ const localAutomationSettings = ref({
     mystery_shop_allow_diamond: false,
     mystery_shop_arrival_notify: false,
     mystery_shop_purchase_notify: false,
+    rare_seed_auto_buy: true,
+    dog_food_auto_feed: true,
+    dog_food_auto_buy: false,
     fertilizer: 'none',
     skip_own_weed_bug: false,
     fertilizer_multi_season: false,
@@ -1010,6 +1034,9 @@ function syncLocalAutomationSettings() {
         mystery_shop_allow_diamond: false,
         mystery_shop_arrival_notify: false,
         mystery_shop_purchase_notify: false,
+        rare_seed_auto_buy: true,
+        dog_food_auto_feed: true,
+        dog_food_auto_buy: false,
         fertilizer: 'none',
         skip_own_weed_bug: false,
         fertilizer_multi_season: false,
@@ -1045,6 +1072,9 @@ function syncLocalAutomationSettings() {
         mystery_shop_allow_diamond: false,
         mystery_shop_arrival_notify: false,
         mystery_shop_purchase_notify: false,
+        rare_seed_auto_buy: true,
+        dog_food_auto_feed: true,
+        dog_food_auto_buy: false,
         fertilizer: 'none',
         skip_own_weed_bug: false,
         fertilizer_multi_season: false,
@@ -1683,7 +1713,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
         </div>
 
         <!-- 策略设置 -->
-        <div v-else-if="(activeTab === 'strategy' || strategyPage) && !inRanch" class="space-y-4">
+        <div v-else-if="activeTab === 'strategy' && !inRanch" class="space-y-4">
           <div v-if="!strategyPage" class="flex items-center justify-between">
             <h3 class="flex items-center gap-2 text-lg text-gray-900 font-bold dark:text-gray-100">
               <div class="i-fas-cog text-lg" />
@@ -1948,7 +1978,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
 
         <!-- 自动控制 -->
         <div v-else-if="activeTab === 'automation'" class="space-y-4">
-          <div class="flex items-center justify-between">
+          <div v-if="!strategyPage" class="flex items-center justify-between">
             <h3 class="text-lg text-gray-900 font-bold dark:text-gray-100">
               自动控制
               <span v-if="currentAccountName" class="ml-2 text-sm text-gray-500 font-normal dark:text-gray-400">
@@ -1985,6 +2015,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
           section="coop"
           :account-id="currentAccountId"
           :account-name="currentAccountName"
+          :hide-title="strategyPage"
         />
         <!-- 活动设置（2026-11-15 奶茶扩展功能下架后只显示「当前没有进行中的活动」占位） -->
         <FnosForkSettings
@@ -1992,6 +2023,7 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
           section="activity"
           :account-id="currentAccountId"
           :account-name="currentAccountName"
+          :hide-title="strategyPage"
         />
 
         <!-- 系统设置 -->

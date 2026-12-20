@@ -20,7 +20,7 @@ import { fnosNormalizeStealRatio } from '@/utils/fnos-steal-ratio' // 在线期�
 import { fnosNormalizeQiongniangAuto } from '@/utils/fnos-qiongniang-auto'
 import { fnosNormalizeRanch } from '@/utils/fnos-ranch'
 import { gatewayPath } from '@/utils/gateway'
-const props = defineProps<{ accountId?: string | null, accountName?: string | null, section?: 'coop' | 'activity' }>()
+const props = defineProps<{ accountId?: string | null, accountName?: string | null, section?: 'coop' | 'activity', hideTitle?: boolean }>()
 const isCoop = computed(() => props.section === 'coop')
 const toast = useToastStore()
 
@@ -259,7 +259,7 @@ onMounted(() => {
 
 <template>
   <div class="space-y-4">
-    <div class="flex items-center justify-between">
+    <div v-if="!hideTitle" class="flex items-center justify-between">
       <h3 class="flex items-center gap-2 text-lg text-gray-900 font-bold dark:text-gray-100">
         <span :class="isCoop ? 'i-carbon-user-multiple' : 'i-carbon-event'" class="text-lg" />
         {{ isCoop ? '大小号协作' : '活动设置' }}
@@ -329,7 +329,7 @@ onMounted(() => {
                 川蜀纪行
               </h4>
               <p class="mt-0.5 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
-                自动领取初始道具和通行证奖励，并在宠物空闲时放置食物与玩具出发旅行。
+                自动领取初始道具、返程结算奖励与通行证奖励，并在宠物空闲时自动放置食物（有玩具时一并放置）出发旅行。
               </p>
             </div>
           </div>

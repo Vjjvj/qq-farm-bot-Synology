@@ -313,7 +313,7 @@ const ranchFeedStages = [
             </div>
           </div>
           <p class="mt-3 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
-            小号货架先等大号偷再收，加草按开关自动处理；活动相关开关在「设置 → 活动设置」。
+            小号货架先等大号偷再收，加草按开关自动处理；活动相关开关在「策略 → 活动设置」。
           </p>
         </section>
       </div>
@@ -722,6 +722,55 @@ const ranchFeedStages = [
           </div>
           <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             到货提醒可单独开启；购买提醒需先打开自动购买。
+          </p>
+        </section>
+
+        <section class="farm-card rounded-2xl p-4" data-testid="rare-seed-auto">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-900/25 dark:text-amber-400">
+              <span class="i-carbon-sprout text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                稀有种子商店
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                仅自动购买金币结算的稀有种子，绝不消耗点券或钻石
+              </p>
+            </div>
+          </div>
+          <div class="automation-setting-item">
+            <BaseSwitch v-model="settings.automation.rare_seed_auto_buy" class="automation-setting-item" label="自动购买金币稀有种子" />
+          </div>
+          <p class="mt-2 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
+            定时检查稀有种子商店，严格校验币种为金币、有库存且余额充足后自动买完，商店刷新后自动再查。
+          </p>
+        </section>
+
+        <section class="farm-card rounded-2xl p-4" data-testid="dog-food-auto">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-orange-50 text-orange-600 dark:bg-orange-900/25 dark:text-orange-400">
+              <span class="i-fa-solid-paw text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                看门狗与狗粮
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                剩余守护时间不足 24 小时时自动补充狗粮
+              </p>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.dog_food_auto_feed" class="automation-setting-item" label="自动补充背包狗粮" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.dog_food_auto_buy" class="automation-setting-item" label="不足时自动购买狗粮礼包（33点券）" />
+            </div>
+          </div>
+          <p class="mt-2 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
+            优先消耗背包狗粮（5天→3天→1天，不超 30 天上限）。游戏内暂无金币狗粮，开启自动购买后仅在背包无狗粮且点券充足时买 1 份商城「狗粮礼包」（33 点券，含 9 天狗粮，绝不消耗钻石）并立即补充。
           </p>
         </section>
 

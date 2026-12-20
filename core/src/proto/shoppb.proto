@@ -103,3 +103,43 @@ message BuyGoodsReply {
 message GoodsUnlockNotify {
     repeated GoodsInfo goods_list = 1;
 }
+
+// ============ 稀有种子刷新商店 (shop_id=8，来自 2026-12-20 抓包) ============
+message RefreshShopSlot {
+    int64 slot_id = 1;         // 槽位ID (1, 2, 3, 4...)
+    int64 item_id = 2;         // 物品ID (如稀有种子)
+    int64 stock = 3;           // 剩余可购买数量 (售罄时为 0)
+    int64 currency_id = 4;     // 币种ID: 1001=金币, 1004=钻石
+    int64 price = 5;           // 单价
+    int64 limit_count = 7;     // 限购上限
+    string discount_text = 8;  // 折扣文案 (如 "5", "7.5")
+}
+
+message RefreshShopTimer {
+    int64 next_refresh_time = 4; // 下次自动刷新时间戳(秒)
+}
+
+message RefreshShopInfoRequest {
+    int64 shop_id = 1;         // 商店ID (8=稀有种子商店)
+}
+
+message RefreshShopInfoReply {
+    int64 refresh_version = 1;        // 刷新版本号，购买时需回传
+    repeated RefreshShopSlot slots = 2;
+    RefreshShopTimer timer = 4;
+    int64 shop_config_id = 6;
+}
+
+message RefreshShopBuyRequest {
+    int64 shop_id = 1;         // 商店ID (8=稀有种子商店)
+    int64 refresh_version = 2; // 来自 RefreshShopInfoReply.refresh_version
+    int64 slot_id = 3;         // 槽位ID
+    int64 count = 4;           // 购买数量
+}
+
+message RefreshShopBuyReply {
+    RefreshShopSlot slot = 1;
+    corepb.Item get_item = 2;
+    corepb.Item cost_item = 3;
+    RefreshShopTimer timer = 4;
+}

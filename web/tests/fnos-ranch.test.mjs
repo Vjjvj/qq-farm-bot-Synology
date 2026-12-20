@@ -106,11 +106,13 @@ test('2026-11-17 给好友加牧草来源：默认仓库牧草，旧配置缺字
   assert.match(form, /仓库牧草（默认）/)
 })
 
-test('2026-11-17 牧场策略独立页：飞牛牧场增强 fnosRanch 跟着移过去并一起保存；牧场设置页保留飞牛栏目', () => {
+test('2026-11-17 牧场策略独立页：飞牛牧场增强 fnosRanch 跟着移过去并一起保存；牧场设置页只剩账号与系统（大小号、活动设置在策略页）', () => {
   const read = rel => readFileSync(new URL(`../src/${rel}`, import.meta.url), 'utf8')
   const strategy = read('views/RanchStrategy.vue')
   assert.match(strategy, /next\.fnosRanch = fnosNormalizeRanch\(next\.fnosRanch\)/)
   assert.match(strategy, /fnosRanch: fnosRanchForSave\(model\.value\.fnosRanch\)/)
-  assert.match(read('views/Settings.vue'), /ranchTabKeys: SettingsTab\[\] = \['account', 'fnos-coop', 'fnos-alt', 'system'\]/)
+  // 2026-12-19 「大小号协作」「活动设置」移到「策略」页，牧场设置页只剩账号管理与系统设置
+  assert.match(read('views/Settings.vue'), /settingsRemainingTabs: SettingsTab\[\] = \['account', 'system'\]/)
+  assert.match(read('views/FarmStrategy.vue'), /'farm', 'ranch', 'automation', 'fnos-coop', 'fnos-alt'/)
   assert.match(read('utils/fnos-log-space.ts'), /ranch_task_claim,ranch_daily_share,ranch_daily_benefit/)
 })

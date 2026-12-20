@@ -2,12 +2,13 @@
 import { NTab } from 'naive-ui/es/tabs'
 import { ref, watch } from 'vue'
 import BagPanel from '@/components/BagPanel.vue'
+import CollectionRoomPanel from '@/components/CollectionRoomPanel.vue'
 import FarmPanel from '@/components/FarmPanel.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import PetPanel from '@/components/PetPanel.vue'
 import TaskPanel from '@/components/TaskPanel.vue'
 
-type PersonalTab = 'farm' | 'pet' | 'bag' | 'task'
+type PersonalTab = 'farm' | 'pet' | 'bag' | 'task' | 'collection'
 
 const currentTab = ref<PersonalTab>('farm')
 
@@ -16,6 +17,7 @@ const tabPanels: Record<PersonalTab, any> = {
   pet: PetPanel,
   bag: BagPanel,
   task: TaskPanel,
+  collection: CollectionRoomPanel,
 }
 
 const visitedTabs = ref<PersonalTab[]>(['farm'])
@@ -40,6 +42,9 @@ watch(currentTab, (tab) => {
       </NTab>
       <NTab name="task">
         <span class="inline-flex items-center gap-2"><span class="i-carbon-task" />我的任务</span>
+      </NTab>
+      <NTab name="collection">
+        <span class="inline-flex items-center gap-2"><span class="i-carbon-trophy" />珍藏室</span>
       </NTab>
     </PageTabs>
 

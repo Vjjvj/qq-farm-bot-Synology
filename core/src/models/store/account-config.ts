@@ -377,6 +377,15 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
         next.fnosQuietPriority = require('../../services/fnos-quiet-priority').normalizeFnosQuietPriority(cfg.fnosQuietPriority, next.fnosQuietPriority);
     }
 
+    if (cfg.automation && typeof cfg.automation === 'object') {
+        if (cfg.automation.rare_seed_auto_buy !== undefined) {
+            try { require('../../services/rare-seed-shop').onRareSeedAutoConfigChanged(); } catch { /* ignore */ }
+        }
+        if (cfg.automation.dog_food_auto_feed !== undefined || cfg.automation.dog_food_auto_buy !== undefined) {
+            try { require('../../services/dog-food-auto').onDogFoodAutoConfigChanged(); } catch { /* ignore */ }
+        }
+    }
+
     if (cfg.travelAuto !== undefined && cfg.travelAuto !== null) {
         const beforeTravel = next.travelAuto !== false;
         next.travelAuto = !!cfg.travelAuto;

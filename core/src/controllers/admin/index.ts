@@ -59,6 +59,15 @@ function startAdminServer(dataProvider: any): void {
     // HTTP 访问日志（含 CDN 真实 IP：CF-Connecting-IP / X-Real-IP / X-Forwarded-For），写入 data/logs/access.log
     app.use(createAccessLogger());
 
+    // 禁止 CDN 和浏览器缓存任何 /api/* 响应，避免旧数据被 CDN 误缓存
+    app.use('/api', (_req: any, res: any, next: any) => {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        res.setHeader('Surrogate-Control', 'no-store');
+        next();
+    });
+
     // 飞牛网关已校验 NAS 登录态；默认仅允许飞牛管理员访问
     app.use((req: any, res: any, next: any) => {
         if (!isAdminOnly()) return next();

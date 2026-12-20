@@ -128,8 +128,9 @@ function extraUid(activity: any): string {
 
 function readSwitches(): { autoClaim: boolean; autoBrew: boolean } {
     try {
+        const accountId = process.env.FARM_ACCOUNT_ID || '';
         const store = require('../models/store');
-        const cfg = normalizeFnosQiongniangAuto((store.getConfigSnapshot() || {}).fnosQiongniangAuto);
+        const cfg = normalizeFnosQiongniangAuto((store.getConfigSnapshot(accountId) || {}).fnosQiongniangAuto);
         return { autoClaim: cfg.autoClaim, autoBrew: cfg.autoBrew };
     } catch { return { autoClaim: false, autoBrew: false }; }
 }

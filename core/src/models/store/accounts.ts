@@ -117,6 +117,10 @@ function deleteAccount(id: unknown): AccountsData {
     }
     saveAccounts(data);
     removeAccountConfig(id);
+    // 清理该账号绑定的微信扫码设备（含离线超时自动删除等路径）；失败不影响删除账号
+    try {
+        require('../../services/wx-login/service').forgetWxLoginAccountDevice(String(id));
+    } catch { /* ignore */ }
     return data;
 }
 
