@@ -368,10 +368,11 @@ export async function pcmgrCall(cmd: 20042 | 20138, guid: Buffer, request: Buffe
         auth = Buffer.concat([auth, Buffer.from([3, 6, 1]), ((): Buffer => { const b = Buffer.alloc(4); b.writeUInt32LE(seq, 0); return b; })()]);
         auth = Buffer.concat([auth, Buffer.from([4, 8, 1]), Buffer.alloc(8)]);
         auth = appendKvBlob(auth, 5, guid);
+        // 上游 transport.go 用 x509.ParsePKCS1PublicKey：这是 PKCS#1 (RSAPublicKey) 公钥。
         const pub = crypto.createPublicKey({
             key: Buffer.from(NATIVE_PUBLIC_KEY_B64, 'base64'),
             format: 'der',
-            type: 'spki',
+            type: 'pkcs1',
         });
         const encrypted = crypto.publicEncrypt({ key: pub, padding: crypto.constants.RSA_PKCS1_PADDING }, auth);
         const bootstrap = Buffer.concat([packetHeader(395, seq, 56 + encrypted.length), encrypted]);
