@@ -259,8 +259,6 @@ jobs:
             # 发布作业没有 checkout，且需要对比 upstream/master，因此只在
             # checkout 作业里生成并把文件作为 artifact 传下来。
             if [ -f "dist/release-highlights.md" ]; then
-              echo "### 本版亮点（群晖版独有 / 先于上游）"
-              echo
               cat "dist/release-highlights.md"
               echo
             fi
