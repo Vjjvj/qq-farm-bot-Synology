@@ -203,6 +203,29 @@ jobs:
           # 只把解出来的 node 存进缓存，tar.gz 与 SHASUMS 是下载中间物（build.sh 见到 bin/node 就跳过下载）
           rm -f .spk-cache/*.tar.gz .spk-cache/SHASUMS256-*.txt
 
+      # 本版亮点：fork 独有（群晖版独有或先于上游）的提交摘要。
+      # 只在 x86_64（实机验证架构、首个构建矩阵）上生成一次，发布作业读取。
+      - name: 生成发版亮点
+        if: ${{ matrix.spk_arch == 'x86_64' }}
+        env:
+          UPSTREAM_REPO: Maksim-venus/qq-farm-bot-fnos
+        run: |
+          set -euo pipefail
+          # 与上游对比，取本仓库独有且非合并/docs 同步的提交标题
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || true
+          git fetch upstream master --quiet
+          {
+            git log --no-merges --format='- %s' "upstream/master..HEAD" -- \
+              core/src/services/wx-login core/src/services/wx-login/ \
+              core/src/services/qbbrowser-protocol.ts core/src/services/wx-login/qbbrowser-protocol.ts \
+              core/src/controllers/admin/wx-login-routes.ts web/src/components/AccountModal.vue \
+              core/tools/diagnose-*.js synology/ .github/workflows/build-spk.yml \
+              | grep -v -E '^- (docs: 同步上游|Merge )' | grep -v -E 'pcmgr' || true
+          } > release-highlights.md
+          # 控制篇幅：最多 12 行
+          head -12 release-highlights.md > release-highlights.tmp && mv release-highlights.tmp release-highlights.md
+          if [ -s release-highlights.md ]; then cp release-highlights.md dist/; cat release-highlights.md; else echo "（本版无群晖独有改动）" > dist/release-highlights.md; fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: spk-${{ matrix.spk_arch }}-${{ steps.meta.outputs.version }}
@@ -228,6 +251,15 @@ jobs:
           {
             echo "群晖 DSM 原生套件（\`.spk\`）。装法与配置见仓库 README。"
             echo
+            # 本版亮点：群晖版独有或先于上游的改动（fork 独有提交的摘要）。
+            # 发布作业没有 checkout，且需要对比 upstream/master，因此只在
+            # checkout 作业里生成并把文件作为 artifact 传下来。
+            if [ -f "dist/release-highlights.md" ]; then
+              echo "### 本版亮点（群晖版独有 / 先于上游）"
+              echo
+              cat "dist/release-highlights.md"
+              echo
+            fi
             # 已实机验证的架构排在前面，glob 的字母序会把 armv8 顶到第一行
             for a in x86_64 armv8; do
               if [ -f "dist/report-${a}.md" ]; then cat "dist/report-${a}.md"; fi
