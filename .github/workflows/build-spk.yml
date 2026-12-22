@@ -203,9 +203,9 @@ jobs:
           # 只把解出来的 node 存进缓存，tar.gz 与 SHASUMS 是下载中间物（build.sh 见到 bin/node 就跳过下载）
           rm -f .spk-cache/*.tar.gz .spk-cache/SHASUMS256-*.txt
 
-      # 本版亮点：fork 独有（群晖版独有或先于上游）的功能性改动。
+      # 本版亮点：fork 独有（群晖版独有或先于上游）的**用户可感知**功能性改动。
       # 只在 x86_64（实机验证架构、首个构建矩阵）上生成一次，发布作业读取。
-      # 只收 feat 与有实际内容的 fix，排除 docs/CI/中间过程噪音。
+      # 只收 feat 与有实际内容的 fix；排除 docs/CI/打包链内部/中间过程/纯运维噪音。
       - name: 生成发版亮点
         if: ${{ matrix.spk_arch == 'x86_64' }}
         env:
@@ -220,11 +220,15 @@ jobs:
             core/src/controllers/admin/wx-login-routes.ts web/src/components/AccountModal.vue \
             core/tools/diagnose-*.js synology/build.sh \
             > release-highlights-raw.md || true
-          # 只留功能行：feat 全收；fix 去掉文案微调类噪音；排除已撤销的 pcmgr 中间过程
+          # 只留用户可感知的功能行：
+          # - feat 全收，但排除打包链/版本号/CI 等纯工程项
+          # - fix 只收修复实际功能故障的，排除文案微调/补提交/构建链调整
+          # - 排除已撤销的 pcmgr 中间过程
           {
-            grep -E '^feat' release-highlights-raw.md | sed 's/^feat([^)]*): //' || true
+            grep -E '^feat' release-highlights-raw.md | sed 's/^feat([^)]*): //' \
+              | grep -v -E '打包链|版本号|GitHub Actions|corepack|GH_REPO|流水线' || true
             grep -E '^fix' release-highlights-raw.md | sed 's/^fix([^)]*): //' \
-              | grep -v -E '说明改为|补提交' || true
+              | grep -v -E '说明改为|补提交|侧栏|postuninst|开源地址' || true
           } | grep -v -E 'pcmgr' > release-highlights.md || true
           # 控制篇幅：最多 8 行
           head -8 release-highlights.md > release-highlights.tmp && mv release-highlights.tmp release-highlights.md
