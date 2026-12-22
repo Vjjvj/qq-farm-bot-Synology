@@ -28,8 +28,8 @@ const loginSettings = ref({
   napCatSignature: '',
 })
 let loginSettingsRequestVersion = 0
-/** 微信扫码渠道：appstore=应用宝（默认），ldplayer=雷电模拟器。 */
-const wxChannel = ref<'appstore' | 'ldplayer'>('appstore')
+/** 微信扫码渠道：appstore=应用宝（默认），ldplayer=雷电模拟器，qbbrowser=QQ浏览器（可自动续期）。 */
+const wxChannel = ref<'appstore' | 'ldplayer' | 'qbbrowser'>('appstore')
 const wxTaskId = ref('')
 const wxStatus = ref('')
 const wxError = ref('')
@@ -383,7 +383,9 @@ async function startWxLogin() {
       return
     wxQrObjectUrl = URL.createObjectURL(qrResponse.data)
     wxQrUrl.value = wxQrObjectUrl
-    wxStatus.value = wxChannel.value === 'ldplayer' ? '等待微信扫码（雷电模拟器渠道）' : '等待微信扫码'
+    wxStatus.value = wxChannel.value === 'ldplayer' ? '等待微信扫码（雷电模拟器渠道）'
+      : wxChannel.value === 'qbbrowser' ? '等待微信扫码（QQ浏览器渠道）'
+      : '等待微信扫码'
     void pollWxLogin(taskId, flowVersion)
   }
   catch (error: any) {
@@ -734,10 +736,13 @@ onBeforeUnmount(() => {
                 <NRadio value="ldplayer">
                   雷电模拟器
                 </NRadio>
+                <NRadio value="qbbrowser">
+                  QQ浏览器
+                </NRadio>
               </div>
             </NRadioGroup>
             <p class="mt-1 text-xs opacity-60">
-              应用宝渠道提示「账号存在登录风险」时，请切换到雷电模拟器渠道重新扫码
+              应用宝渠道提示「账号存在登录风险」时，请切换到雷电或 QQ浏览器渠道重新扫码
             </p>
           </div>
           <div class="min-h-64 flex flex-col items-center justify-center gap-3">

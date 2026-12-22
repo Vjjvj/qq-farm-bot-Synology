@@ -14,6 +14,13 @@ import {
     isValidAppstoreGuid,
 } from './device-store';
 import type { WxLoginDevice, WxLoginDeviceStore } from './device-store';
+import {
+    QBBROWSER_HOST_APP_ID,
+    qbbrowserBufferIdentity,
+    qbbrowserExchangeCode,
+    qbbrowserFetchBuffer,
+    type QbbrowserCredentials,
+} from './qbbrowser-protocol';
 
 const { createModuleLogger } = require('../logger');
 
@@ -32,6 +39,10 @@ const OAUTH_APP_ID = 'wxd44977328b36e647';
 const LDPLAYER_OAUTH_APP_ID = 'wx56135c126042c9e7';
 const LDPLAYER_REDIRECT_URI = 'https://www.ldmnq.com/ldy/pcbox/tencent-login.html';
 const LDPLAYER_BUFFER_URL = 'https://game-service.ldmnq.com/mini-game/wechat/login';
+// QQ浏览器渠道（YYB-Go-Enhanced internal/qbbrowser）：OAuth 回调 go.browser.qq.com，
+// WXAuth RPC（pbprxpc.qq.com）换凭据（含 wx_refresh_token 可续期），kde.qq.com 换 buffer。
+const QBBROWSER_OAUTH_APP_ID = 'wx0dbc1ae97f156c38';
+const QBBROWSER_REDIRECT_URI = 'https://go.browser.qq.com/wx-login.html';
 // 腾讯 pcyyb_oauth 网关校验官方应用宝客户端特征（YYB-Go-Enhanced #198/#199 / v0.3.26）：
 // 1) UA 需带 YYBAppClient 标识（2026-12-14 起为 CefView 变体）；
 // 2) 每个 guid 需经 snowflake /ola/v2 (cpt=1) 实时签发独立 PC 型 qimei36（offset 24 = 3000）；
@@ -55,12 +66,13 @@ function wsDataToString(data: RawData): string {
 
 export type ScanStatus = 'waiting' | 'scanned' | 'authorized' | 'cancelled' | 'expired';
 
-/** 微信扫码登录渠道：appstore=应用宝（默认），ldplayer=雷电模拟器。 */
-export type WxLoginChannel = 'appstore' | 'ldplayer';
+/** 微信扫码登录渠道：appstore=应用宝（默认），ldplayer=雷电模拟器，qbbrowser=QQ浏览器。 */
+export type WxLoginChannel = 'appstore' | 'ldplayer' | 'qbbrowser';
 
 export function normalizeWxLoginChannel(raw: unknown): WxLoginChannel {
     const s = String(raw || '').trim().toLowerCase();
     if (s === 'ldplayer' || s === 'ld' || s === 'leidian') return 'ldplayer';
+    if (s === 'qbbrowser' || s === 'qb' || s === 'qqbrowser') return 'qbbrowser';
     return 'appstore';
 }
 
@@ -83,6 +95,8 @@ export interface WxLoginSession {
      * 新增账号的临时设备在 confirm 后释放，绑定到新账号后才转为常驻。
      */
     persistentDevice?: boolean;
+    /** QQ浏览器渠道凭据（confirm 成功后填充；含 wx_refresh_token 可续期）。 */
+    qbbrowserCredentials?: QbbrowserCredentials;
     openid?: string;
     nickname?: string;
     loginBuffer?: string;
@@ -909,15 +923,24 @@ export class WxLoginService {
                     state: 'ldplayer',
                     self_redirect: 'true',
                 }
-                : {
-                    appid: OAUTH_APP_ID,
-                    redirect_uri: `${CALLBACK_URL}?login_type=WX`,
-                    response_type: 'code',
-                    scope: 'snsapi_login,snsapi_runtime_pcsdk',
-                    state,
-                    fast_login: '1',
-                    self_redirect: 'true',
-                },
+                : channel === 'qbbrowser'
+                    ? {
+                        appid: QBBROWSER_OAUTH_APP_ID,
+                        redirect_uri: QBBROWSER_REDIRECT_URI,
+                        response_type: 'code',
+                        scope: 'snsapi_login,snsapi_runtime_pcsdk',
+                        state: crypto.randomBytes(16).toString('hex'),
+                        self_redirect: 'true',
+                    }
+                    : {
+                        appid: OAUTH_APP_ID,
+                        redirect_uri: `${CALLBACK_URL}?login_type=WX`,
+                        response_type: 'code',
+                        scope: 'snsapi_login,snsapi_runtime_pcsdk',
+                        state,
+                        fast_login: '1',
+                        self_redirect: 'true',
+                    },
         );
         const page = await request(`${QR_CONNECT_URL}?${params}`, cookies, {
             headers: {
@@ -956,6 +979,7 @@ export class WxLoginService {
     async confirm(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
         if (!session.oauthCode) throw new Error('Waiting for scan authorization');
         if (session.channel === 'ldplayer') return this.confirmLdplayer(session);
+        if (session.channel === 'qbbrowser') return this.confirmQbbrowser(session);
         if (!session.state) throw new Error('WeChat login session is missing the OAuth state');
         let qimei36 = normalizeAppstoreQimei36(session.qimei36);
         if (!isPCAppstoreQimei36(qimei36)) {
@@ -1018,6 +1042,29 @@ export class WxLoginService {
         session.cookies.clear();
         session.openid = `ldplayer:${openid}`;
         session.loginBuffer = loginBuffer;
+        return { openid: session.openid, loginBuffer };
+    }
+
+    /**
+     * QQ浏览器渠道：OAuth code → WXAuth RPC 换凭据（含 wx_refresh_token）→
+     * GetWxLoginBuffer 换 buffer。凭据含 refresh token，可长期续期。
+     */
+    private async confirmQbbrowser(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
+        if (!session.state) throw new Error('WeChat login session is missing the device guid');
+        const result = await qbbrowserExchangeCode(session.oauthCode!, session.state);
+        const creds: QbbrowserCredentials = result.credentials;
+        const loginBuffer = await qbbrowserFetchBuffer(creds);
+        session.cookies.clear();
+        // openid 用微信开放平台 openid；无则从 ticket 派生稳定标识
+        session.openid = creds.openid ? `qbbrowser:${creds.openid}` : `qbbrowser:${qbbrowserBufferIdentity(loginBuffer)}`;
+        session.nickname = creds.nickname;
+        session.loginBuffer = loginBuffer;
+        session.qbbrowserCredentials = creds;
+        log.info('qbbrowser credentials exchanged', {
+            openidLength: creds.openid.length,
+            hasRefreshToken: !!creds.wxRefreshToken,
+            expiresIn: result.expiresIn,
+        });
         return { openid: session.openid, loginBuffer };
     }
 
