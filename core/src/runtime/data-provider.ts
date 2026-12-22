@@ -177,6 +177,13 @@ function createDataProvider(options: DataProviderOptions) {
         ),
         doFriendOp: (accountRef: string, gid: number, opType: string) => callWorkerApi(resolveAccountRefId(accountRef), 'doFriendOp', gid, opType, true),
         delFriend: (accountRef: string, gid: number) => callWorkerApi(resolveAccountRefId(accountRef), 'delFriend', gid),
+        manualAddFriends: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'manualAddFriends', payload),
+        previewManualAddFriends: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'previewManualAddFriends', payload),
+        startManualAddFriendsJob: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'startManualAddFriendsJob', payload),
+        getManualAddFriendsJobStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getManualAddFriendsJobStatus'),
+        stopManualAddFriendsJob: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'stopManualAddFriendsJob'),
+        clearManualAddFriendsJob: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearManualAddFriendsJob'),
+        clearManualAddAppliedHistory: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearManualAddAppliedHistory'),
         getBulletinList: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getBulletinList'), // 游戏公告列表
         getBulletinDetail: (accountRef: string, bulletinId: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'getBulletinDetail', bulletinId), // 游戏公告正文
         getBag: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getBag'),
@@ -242,6 +249,11 @@ function createDataProvider(options: DataProviderOptions) {
         claimSolarTerm: (accountRef: string, termId: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimSolarTerm', termId),
         getCurrentQingMeiActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getCurrentQingMeiActivity'),
         getTravelActivityStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelActivityStatus'),
+        departTravel: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'departTravel', payload),
+        inviteTravel: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'inviteTravel', payload),
+        buyTravelGoods: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'buyTravelGoods', payload),
+        claimTravelReturn: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelReturn'),
+        clearTravelRedDot: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'clearTravelRedDot', payload),
         claimQingMeiDailySeed: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimQingMeiDailySeed'),
         startQingMeiBrew: (accountRef: string, ingredients: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'startQingMeiBrew', ingredients),
         continueQingMeiBrew: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'continueQingMeiBrew'),
@@ -293,6 +305,9 @@ function createDataProvider(options: DataProviderOptions) {
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseMallProduct', goodsId, count, slotType, expectedPrice)
         ),
         getMysteryShop: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getMysteryShop'),
+        listGameShops: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'listGameShops'),
+        getGameShop: (accountRef: string, shopId: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'getGameShop', shopId),
+        purchaseGameShopGoods: (accountRef: string, input: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'purchaseGameShopGoods', input),
         purchaseMysteryOffer: (accountRef: string, npcId: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'purchaseMysteryOffer', npcId)
         ),
@@ -371,6 +386,7 @@ function createDataProvider(options: DataProviderOptions) {
                 'fnosGrassLands', // 2026-11-16 最后 X 块地只种牧草
                 'fnosSolar', // 2026-12-10 节令日历（农场自动控制）
                 'travelAuto',
+                'travelDepart',
                 'friendRabbitTargetGids',
             ]) {
                 copyIfPresent(key);

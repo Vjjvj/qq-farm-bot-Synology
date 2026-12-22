@@ -20,7 +20,7 @@ import { fnosNormalizeStealRatio } from '@/utils/fnos-steal-ratio' // 在线期�
 import { fnosNormalizeQiongniangAuto } from '@/utils/fnos-qiongniang-auto'
 import { fnosNormalizeRanch } from '@/utils/fnos-ranch'
 import { gatewayPath } from '@/utils/gateway'
-const props = defineProps<{ accountId?: string | null, accountName?: string | null, section?: 'coop' | 'activity', hideTitle?: boolean }>()
+const props = defineProps<{ accountId?: string | null, accountName?: string | null, section?: 'coop' | 'activity', hideTitle?: boolean, singleColumn?: boolean }>()
 const isCoop = computed(() => props.section === 'coop')
 const toast = useToastStore()
 
@@ -294,7 +294,7 @@ onMounted(() => {
           重新读取
         </BaseButton>
       </div>
-      <div v-else class="fnos-fork-layout" data-testid="activity-settings">
+      <div v-else class="fnos-fork-layout" :class="{ 'fnos-fork-layout--single': singleColumn }" data-testid="activity-settings">
         <section class="fnos-fork-card farm-card rounded-2xl p-4" data-testid="fnos-qiongniang-auto">
           <div class="mb-4 flex items-start gap-3">
             <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-900/25 dark:text-violet-400">
@@ -329,7 +329,7 @@ onMounted(() => {
                 川蜀纪行
               </h4>
               <p class="mt-0.5 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
-                自动领取初始道具、返程结算奖励与通行证奖励，并在宠物空闲时自动放置食物（有玩具时一并放置）出发旅行。
+                每 10 分钟巡检一次，自动领取初始道具、返程结算奖励与通行证奖励，返程后立刻派下一只出发；可在活动中心设置「优先旅行的狗」（空闲优先派它，休息时随机派其他）。
               </p>
             </div>
           </div>
@@ -376,7 +376,7 @@ onMounted(() => {
       <p>请先选择账号</p>
     </div>
 
-    <div v-else class="fnos-fork-layout">
+    <div v-else class="fnos-fork-layout" :class="{ 'fnos-fork-layout--single': singleColumn }">
       <!-- 大号/小号（大小号协作栏目） -->
       <section v-if="isCoop" class="fnos-fork-card farm-card rounded-2xl p-4" data-testid="fnos-alt-account">
         <div class="mb-4 flex items-start gap-3">
@@ -477,7 +477,7 @@ onMounted(() => {
         </div>
         <div v-else class="fnos-fork-card__body">
           <p v-if="!alt.enabled || !(alt.masterGid > 0)" class="fnos-hint fnos-hint--box bg-gray-50 text-gray-600 dark:bg-gray-800/40 dark:text-gray-300">
-            先在左边打开「这是小号」并选择大号，下面的选项才会生效。
+            先在{{ singleColumn ? '上面' : '左边' }}打开「这是小号」并选择大号，下面的选项才会生效。
           </p>
           <div class="fnos-setting-item">
             <BaseSwitch v-model="alt.skipStealMaster" label="不偷大号的菜" />
@@ -523,7 +523,7 @@ onMounted(() => {
             <BaseSwitch v-model="stealRatio.autoDeleteOnlineStealer" label="在线期间来偷菜的自动删除" />
           </div>
           <p class="fnos-hint text-gray-500 dark:text-gray-400">
-            只删上线之后新来偷菜的人，默认关，不删大号和小号。
+            只删上线之后新来偷菜的人，默认关，忽略偷牧草、不删大号和小号。
           </p>
           <div class="fnos-fork-card__footer">
             <BaseButton variant="primary" size="sm" :loading="stealSaving" @click="saveStealRatio">
@@ -549,6 +549,11 @@ onMounted(() => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
   }
+}
+
+.fnos-fork-layout--single,
+.fnos-fork-layout--single.fnos-fork-layout {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .fnos-fork-card {

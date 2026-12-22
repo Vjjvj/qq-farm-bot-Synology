@@ -266,11 +266,20 @@ async function runDogFoodAutoTick(nowMs: number = Date.now(), options: { force?:
 function startDogFoodAuto(scheduler: any, runExclusive: (name: string, fn: () => Promise<any>) => Promise<any>): void {
     rt.lastLog = '';
     rt.nextAt = 0;
-    const skip = () => {
-        try { if (require('./fnos-quiet-priority').isFnosIdleActive()) return true; } catch { /* ignore */ }
+    const quietIdle = () => {
+        try { return !!require('./fnos-quiet-priority').isFnosIdleActive(); } catch { return false; }
+    };
+    const miscWait = () => {
         try { return !!require('./fnos-timetable').miscShouldWait(); } catch { return false; }
     };
-    const tick = () => (skip() ? Promise.resolve(null) : runExclusive('dog_food_auto', () => runDogFoodAutoTick())).catch(() => null);
+    const tick = () => {
+        if (quietIdle()) return Promise.resolve(null);
+        if (miscWait()) {
+            scheduler.setTimeoutTask('dog_food_auto_misc_retry', 30_000, tick);
+            return Promise.resolve(null);
+        }
+        return runExclusive('dog_food_auto', () => runDogFoodAutoTick()).catch(() => null);
+    };
     activeScheduler = scheduler;
     activeTick = tick;
     scheduler.setTimeoutTask('dog_food_auto_first', FIRST_TICK_DELAY_MS, tick);

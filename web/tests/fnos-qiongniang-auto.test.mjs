@@ -33,3 +33,12 @@ test('琼酿换万金开关在「设置 → 活动设置」，自动控制里不
   const page = read('views/Settings.vue')
   assert.match(page, /delete payload\.fnosQiongniangAuto/)
 })
+
+test('琼酿换万金页面展示酿造与出售记录及已领取状态', () => {
+  const tab = read('components/activity/QingMeiBrewTab.vue')
+  assert.match(tab, /data-testid="qingmei-history"/)
+  assert.match(tab, /酿造与出售记录/)
+  assert.match(tab, /分享 1\.5 倍/)
+  assert.match(tab, /普通出售/)
+  assert.match(tab, /今日已领取/)
+})

@@ -29,6 +29,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_help: boolean;
   friend_bad: boolean;
   friend_rabbit: boolean;
+  friend_golden_bug: boolean;
   friend_help_protect_dog_ignore_exp_limit: boolean;
   task: boolean;
   fertilizer_gift: boolean;
@@ -166,6 +167,8 @@ export interface AccountConfig {
   fnosSolar?: import('../services/fnos-solar-auto').FnosSolarConfig;
   /** 川蜀纪行：自动领取初始道具、放置物品旅行、领取通行证。缺省 true */
   travelAuto?: boolean;
+  /** 宠物旅行：自动出发、携带物品、选宠与自动同行邀请配置 */
+  travelDepart?: { autoDepart: boolean; foodId: number; gearId: number; petId: number; autoInvite: boolean; inviteMaxCount: number; autoBuyFood?: boolean; autoBuyFoodGoodsId?: number };
 }
 
 export interface OfflineReminderChannel {

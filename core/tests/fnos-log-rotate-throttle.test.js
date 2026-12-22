@@ -53,7 +53,7 @@ test('只留 7 天：按文件名日期删除，其他文件不动', () => {
 test('刷屏提示同账号同内容每小时只记一次，之后注明省略次数', () => {
     let t = 1_000_000;
     const th = createFnosLogThrottle(3600_000, () => t);
-    const msg = '暂不能拜访 小果：gamepb.visitpb.VisitService.EnterHomestead 错误: code=1002002 不是好友无法拜访';
+    const msg = '暂不能拜访 测试好友丙：gamepb.visitpb.VisitService.EnterHomestead 错误: code=1002002 不是好友无法拜访';
     const meta = { module: 'ranch', event: 'ranch_friend', result: 'skipped' };
     assert.equal(th.check('牧场', msg, meta), msg);
     t += 5 * 60_000;

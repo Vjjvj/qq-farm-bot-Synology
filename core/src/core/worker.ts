@@ -819,7 +819,12 @@ function startBusinessLoops(): void {
 
 function runMysteryShopTick(): Promise<void> {
     if (!loginReady) return Promise.resolve();
-    if (fnosTimetable().miscShouldWait()) return Promise.resolve(); // 2026-11-17 神秘商店是杂项：本次跳过，下个间隔再查
+    if (fnosTimetable().miscShouldWait()) {
+        workerScheduler.setTimeoutTask('mystery_shop_misc_retry', 30_000, () => {
+            runExclusiveAutomationTask('mystery_shop', runMysteryShopTick).catch(() => null);
+        });
+        return Promise.resolve();
+    }
     // 空闲时只保留心跳：静默中不查神秘商店，静默结束后补查一次
     const fnosIdleUntil = fnosQuietPriority().getFnosIdleUntil();
     if (fnosIdleUntil > Date.now()) {
@@ -1171,6 +1176,7 @@ function quiesceBot(reason: string, detach = false): void | Promise<void> {
     stopFarmCheckLoop();
     stopFriendCheckLoop();
     stopDailyRoutineTimer();
+    try { require('../services/friend/manual-friend-add').stopManualAddFriendsJob('账号停止'); } catch { /* 忽略 */ }
     cleanupTaskSystem();
     workerScheduler.clearAll();
     detachRuntimeListeners();
@@ -1325,6 +1331,27 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'delFriend':
                     result = await deleteFriend(args[0]);
+                    break;
+                case 'manualAddFriends': // 在线手动加好友（分享链接 share_key 进入 + ApplyFriend / 按 GID ApplyFriend）
+                    result = await require('../services/friend/manual-friend-add').manualAddFriends(args[0] || {});
+                    break;
+                case 'previewManualAddFriends': // 手动加好友导入预览：解析、去重、过滤已是好友（不发送申请）
+                    result = await require('../services/friend/manual-friend-add').previewManualAddFriends(args[0] || {});
+                    break;
+                case 'startManualAddFriendsJob': // 启动后台异步加好友任务（立即返回任务快照）
+                    result = await require('../services/friend/manual-friend-add').startManualAddFriendsJob(args[0] || {});
+                    break;
+                case 'getManualAddFriendsJobStatus': // 查询后台加好友任务进度
+                    result = require('../services/friend/manual-friend-add').getManualAddFriendsJobStatus();
+                    break;
+                case 'stopManualAddFriendsJob': // 停止后台加好友任务
+                    result = require('../services/friend/manual-friend-add').stopManualAddFriendsJob('用户停止');
+                    break;
+                case 'clearManualAddFriendsJob': // 清空本次运行的后台加好友任务日志/结果（运行中拒绝）
+                    result = require('../services/friend/manual-friend-add').clearManualAddFriendsJob();
+                    break;
+                case 'clearManualAddAppliedHistory': // 清空当前账号「已申请过」的 GID 记录
+                    result = require('../services/friend/manual-friend-add').clearManualAddAppliedHistory();
                     break;
                 case 'getSeeds':
                     result = await getAvailableSeeds(args[0] === true);
@@ -1505,6 +1532,21 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'getTravelActivityStatus':
                     result = await require('../services/travel-activity').getTravelActivityStatus();
                     break;
+                case 'departTravel':
+                    result = await require('../services/travel-activity').departTravelManually(args[0] || {});
+                    break;
+                case 'inviteTravel':
+                    result = await require('../services/travel-activity').inviteTravelManually(args[0] || {});
+                    break;
+                case 'buyTravelGoods':
+                    result = await require('../services/travel-activity').buyTravelGoodsManually(args[0] || {});
+                    break;
+                case 'claimTravelReturn':
+                    result = await require('../services/travel-activity').claimTravelReturnManually();
+                    break;
+                case 'clearTravelRedDot':
+                    result = await require('../services/travel-activity').clearTravelRedDot(args[0] || {});
+                    break;
                 case 'getCurrentQingMeiActivity':
                     result = await require('../services/activity-center').getCurrentQingMeiActivity();
                     break;
@@ -1591,6 +1633,15 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'purchaseMysteryOffer':
                     result = await require('../services/commerce').purchaseMysteryOffer(args[0]);
+                    break;
+                case 'listGameShops':
+                    result = await require('../services/game-shop').listGameShops();
+                    break;
+                case 'getGameShop':
+                    result = await require('../services/game-shop').getGameShop(args[0]);
+                    break;
+                case 'purchaseGameShopGoods':
+                    result = await require('../services/game-shop').purchaseGameShopGoods(args[0]);
                     break;
                 case 'getSchedulers':
                     result = getSchedulerRegistrySnapshot();

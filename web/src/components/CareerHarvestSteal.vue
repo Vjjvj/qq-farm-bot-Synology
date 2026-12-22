@@ -45,17 +45,11 @@ const ranchMetrics = computed(() => [
   {
     label: '累计产物',
     value: harvest.value.toLocaleString('zh-CN'),
-    icon: 'i-carbon-wheat text-amber-500',
-    title: '牧场生涯累计收获产物',
+    icon: 'i-carbon-box text-amber-500',
+    title: `牧场生涯累计收获产物（累计成熟 ${mature.value.toLocaleString('zh-CN')} 次）`,
   },
   {
-    label: '累计成熟',
-    value: mature.value.toLocaleString('zh-CN'),
-    icon: 'i-carbon-growth text-emerald-500',
-    title: '牧场生涯累计成熟次数',
-  },
-  {
-    label: '收取好友产物',
+    label: '收取好友',
     value: steal.value.toLocaleString('zh-CN'),
     icon: 'i-carbon-shopping-bag text-orange-500',
     title: '牧场生涯收取好友产物',

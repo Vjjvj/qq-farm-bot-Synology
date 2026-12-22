@@ -24,7 +24,10 @@ async function getDiamondBalance(): Promise<number> {
     const reply: any = await getRechargeInfo();
     const infos: any[] = Array.isArray(reply?.recharge_infos) ? reply.recharge_infos : [];
     const balance = Math.max(0, toNum(infos[0]?.balance));
-    require('../runtime/fnos-overview-hooks').emitOverviewData('diamond', balance); // 首页概览缓存
+    // 回包里没有余额时不算读到钻石，避免把今日钻石增减的基准记成 0
+    if (infos[0]?.balance !== undefined && infos[0]?.balance !== null) {
+        require('../runtime/fnos-overview-hooks').emitOverviewData('diamond', balance); // 首页概览缓存
+    }
     return balance;
 }
 

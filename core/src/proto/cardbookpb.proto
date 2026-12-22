@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package gamepb.cardbookpb;
+
+// 旅游纪念（纪念卡图册）。字段来自 2026-12-21 真实抓包。
+
+message GetCardBookRequest {
+    int64 book_id = 1; // 1 = 四川图册
+    int64 field_2 = 2; // 抓包为 0
+}
+message CardBookCard {
+    int64 card_id = 1;          // 纪念卡物品 ID（1700001 茶馆、1700002 变脸、1700003 火锅…）
+    int64 count = 2;
+    int32 is_new = 3;           // 1 = 新卡（未查看）
+    int64 obtained_at = 4;      // 获得时间 Unix 秒
+    int32 field_5 = 5;
+    int64 pet_id = 6;           // 带回纪念卡的宠物
+    int64 companion_pet_id = 8; // 同行宠物（同行旅行时出现）
+}
+message GetCardBookReply {
+    repeated CardBookCard cards = 1;
+}
+
+message ClearNewCardsRequest {
+    repeated int64 card_ids = 1 [packed = true];
+}
+message ClearNewCardsReply {
+    repeated int64 card_ids = 1 [packed = true];
+}
+
+message GetCardInboxRequest {}
+message GetCardInboxReply {}
+
+message GetDailyQuotaRequest {}
+message GetDailyQuotaReply {
+    int64 gift_limit = 1;
+    int64 field_2 = 2;
+    int64 ask_limit = 3;
+}
+
+message GetCardBookRedDotRequest {}
+message GetCardBookRedDotReply {
+    int64 red_dot = 1;
+}

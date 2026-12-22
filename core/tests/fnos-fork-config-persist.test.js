@@ -52,9 +52,9 @@ test('fnosAltAccount / fnosIllustratedAuto 持久化并在新进程中读回；�
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const ALT2 = { enabled: true, masterGid: 1280585737, masterName: 'Maksim', holdForMaster: false, timeoutMinutes: 10, skipStealMaster: true, badOnlyMaster: true };
+const ALT2 = { enabled: true, masterGid: 900000106, masterName: 'Maksim', holdForMaster: false, timeoutMinutes: 10, skipStealMaster: true, badOnlyMaster: true };
 const TEA_LEFTOVER = {
-    fnosMilkTeaAutoHire: { enabled: true, durationId: 0, priorityGid: 1280585737, priorityName: 'Maksim', priorityConfigured: true, talentId: 0, allowRobots: false, autoWork: true, workType: 2 },
+    fnosMilkTeaAutoHire: { enabled: true, durationId: 0, priorityGid: 900000106, priorityName: 'Maksim', priorityConfigured: true, talentId: 0, allowRobots: false, autoWork: true, workType: 2 },
     fnosMilkTeaDaily: { autoClaim: true, autoExchangeSeed: true, seedExchange: [{ id: 29005, enabled: true }] },
     fnosMilkTeaExtra: { autoCraft: true, craftGoldenCheese: false, autoClaimWages: true, autoUpgradeShop: true },
 };
@@ -65,7 +65,7 @@ test('升级：旧版聚合 store.json 拆分迁移后 fnos 字段保留，奶�
     const legacy = {
         accountConfigs: {
             2: { stealDelaySeconds: 3, fnosAltAccount: ALT2, fnosIllustratedAuto: { autoClaimRewards: true, autoComplete: false }, ...TEA_LEFTOVER },
-            9: { fnosAltAccount: { enabled: true, masterGid: 1280585737, masterName: 'Maksim', timeoutMinutes: 10 }, fnosMilkTeaAutoHire: { enabled: true, durationId: 2, talentId: 0, allowRobots: false } },
+            9: { fnosAltAccount: { enabled: true, masterGid: 900000106, masterName: 'Maksim', timeoutMinutes: 10 }, fnosMilkTeaAutoHire: { enabled: true, durationId: 2, talentId: 0, allowRobots: false } },
         },
         defaultAccountConfig: { stealDelaySeconds: 5, fnosMilkTeaDaily: { autoClaim: true } },
         ui: { theme: 'light' },

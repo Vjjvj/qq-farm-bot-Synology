@@ -61,6 +61,12 @@ const REST_MAX_MS = 25_000;
 const MAX_DUE_PER_BATCH = 5;
 /** 杂项让路窗口：这么久内有到点事项就先不做杂项 */
 const MISC_QUIET_WINDOW_MS = 30_000;
+/** 过点超过该时长仍无人消费的旧时间不再阻塞杂项（避免残留过期记录永久卡死杂项） */
+const MISC_STALE_DUE_MS = 2 * 60 * 1000;
+/** 杂项连续让路的最长兜底时间：超过后强制放行一次，杜绝永久饥饿 */
+const MISC_MAX_WAIT_MS = 10 * 60 * 1000;
+/** 触发最长让路兜底后的放行窗口（让各杂项定时器都能在这一窗口内补跑） */
+const MISC_FORCE_ALLOW_MS = 60 * 1000;
 /** 列表里可偷数为 0 时，过期多久的成熟时间作废（已被收 / 偷完） */
 const RIPE_EXPIRE_MS = 10 * 60 * 1000;
 const SAVE_DEBOUNCE_MS = 5000;
@@ -280,8 +286,9 @@ function markRanchVisiting(state: TimetableState, gid: number, nowMs: number): v
  *   没进去读过 → 探（等级高的先）；已知成熟 / 可偷时间（未来或刚过点）→ 跳过；
  *   上次是空地 / 暂无可偷 → 过了 emptyRecheckMs 再探（最久没看的先）；tried 里 PROBE_RETRY_MS 内试过的跳过。
  */
-function pickSideProbes(side: 'farm' | 'ranch', state: TimetableState, friends: any[], nowMs: number, limit: number, exclude: Set<number> = new Set(), tried: Map<number, number> = new Map()): any[] {
+function pickSideProbes(side: 'farm' | 'ranch', state: TimetableState, friends: any[], nowMs: number, limit: number, exclude: Set<number> = new Set(), tried: Map<number, number> = new Map(), alwaysInclude: Set<number> = new Set()): any[] {
     const recheck = side === 'farm' ? FARM_EMPTY_RECHECK_MS : RANCH_EMPTY_RECHECK_MS;
+    const priority: any[] = [];
     const unseen: any[] = [];
     const stale: Array<{ f: any; seenAt: number }> = [];
     for (const friend of Array.isArray(friends) ? friends : []) {
@@ -289,6 +296,7 @@ function pickSideProbes(side: 'farm' | 'ranch', state: TimetableState, friends: 
         if (gid <= 0 || exclude.has(gid)) continue;
         const t = tried.get(gid) || 0;
         if (t > 0 && nowMs - t < PROBE_RETRY_MS) continue;
+        if (alwaysInclude.has(gid)) { priority.push(friend); continue; }
         const e: any = side === 'farm' ? state.farm[String(gid)] : state.ranch[String(gid)];
         if (!e || !e.seenAt) { unseen.push(friend); continue; }
         const at = side === 'farm' ? e.ripeAt : e.readyAt;
@@ -297,15 +305,15 @@ function pickSideProbes(side: 'farm' | 'ranch', state: TimetableState, friends: 
     }
     unseen.sort((a: any, b: any) => num(b && b.level) - num(a && a.level));
     stale.sort((a, b) => a.seenAt - b.seenAt);
-    return [...unseen, ...stale.map(x => x.f)].slice(0, Math.max(0, limit));
+    return [...priority, ...unseen, ...stale.map(x => x.f)].slice(0, Math.max(0, limit));
 }
 
 function pickProbes(state: TimetableState, friends: any[], nowMs: number, limit: number = PROBE_MAX_PER_ROUND, exclude: Set<number> = new Set(), tried?: Map<number, number>): any[] {
     return pickSideProbes('farm', state, friends, nowMs, limit, exclude, tried);
 }
 
-function pickRanchProbes(state: TimetableState, friends: any[], nowMs: number, limit: number = PROBE_MAX_PER_ROUND, exclude: Set<number> = new Set(), tried?: Map<number, number>): any[] {
-    return pickSideProbes('ranch', state, friends, nowMs, limit, exclude, tried);
+function pickRanchProbes(state: TimetableState, friends: any[], nowMs: number, limit: number = PROBE_MAX_PER_ROUND, exclude: Set<number> = new Set(), tried?: Map<number, number>, alwaysInclude?: Set<number>): any[] {
+    return pickSideProbes('ranch', state, friends, nowMs, limit, exclude, tried, alwaysInclude);
 }
 
 /** 翻阅节奏（纯函数）：第 count 位翻完后等多久；每 REST_EVERY_PAGES 位额外休息。rand 返回 [0,1)。 */
@@ -315,11 +323,12 @@ function pageTurnDelay(count: number, rand: () => number = Math.random): { gapMs
     return { gapMs, restMs };
 }
 
-/** 杂项是否先让路：windowMs 内有任何到点事项（时间点 > 0 且 <= now + window）或有正在进行的高优先级任务。 */
-function shouldMiscWait(input: { nowMs: number; busy?: boolean; times: number[]; windowMs?: number }): boolean {
+/** 杂项是否先让路：windowMs 内有到点事项（忽略过点超过 staleMs 且无人消费的旧记录）或有正在进行的高优先级任务。 */
+function shouldMiscWait(input: { nowMs: number; busy?: boolean; times: number[]; windowMs?: number; staleMs?: number }): boolean {
     if (input.busy) return true;
     const limit = input.nowMs + (input.windowMs ?? MISC_QUIET_WINDOW_MS);
-    return (input.times || []).some(t => t > 0 && t <= limit);
+    const earliest = input.nowMs - Math.max(0, input.staleMs ?? MISC_STALE_DUE_MS);
+    return (input.times || []).some(t => t > 0 && t >= earliest && t <= limit);
 }
 
 function pad2(n: number): string { return String(n).padStart(2, '0'); }
@@ -435,6 +444,48 @@ function blacklistSet(): Set<number> {
     return set;
 }
 
+function ranchBlacklistSet(): Set<number> {
+    const set = new Set<number>([selfGid()]);
+    try {
+        const { getRanchFriendBlacklist } = require('../models/store');
+        for (const gid of getRanchFriendBlacklist(process.env.FARM_ACCOUNT_ID || '') || []) set.add(num(gid));
+    } catch { /* ignore */ }
+    return set;
+}
+
+const RANCH_FRIEND_AUTO_KEYS = ['ranch_friend_steal', 'ranch_friend_produce', 'ranch_friend_clean', 'ranch_stroke', 'ranch_friend_mosquito'];
+
+function isFarmFriendTimetableActive(): boolean {
+    try {
+        const auto = require('../models/store').getAutomation();
+        if (auto && (!auto.friend || (!auto.friend_steal && !auto.friend_help))) return false;
+    } catch { /* ignore */ }
+    try {
+        if (require('./friend/visit-strategy').inFriendQuietHours()) return false;
+    } catch { /* ignore */ }
+    return true;
+}
+
+function isRanchFriendTimetableActive(): boolean {
+    try {
+        const auto = require('../models/store').getAutomation();
+        if (auto && RANCH_FRIEND_AUTO_KEYS.some(key => !!auto[key])) return true;
+        const fnosRanch = require('./ranch/fnos-ranch');
+        if (typeof fnosRanch.friendExtrasEnabled === 'function' && fnosRanch.friendExtrasEnabled()) return true;
+        return false;
+    } catch { return true; }
+}
+
+function ranchAlwaysIncludeSet(): Set<number> {
+    const set = new Set<number>();
+    try {
+        const fnosRanch = require('./ranch/fnos-ranch');
+        const masterGid = typeof fnosRanch.getFeedPriorityMasterGid === 'function' ? num(fnosRanch.getFeedPriorityMasterGid()) : 0;
+        if (masterGid > 0) set.add(masterGid);
+    } catch { /* ignore */ }
+    return set;
+}
+
 function noteFarmList(friends: any[]): void {
     if (!isEnabled()) return;
     applyFarmList(current(), friends, Date.now(), nowSec(), selfGid());
@@ -474,21 +525,30 @@ function takeDueFarm(nowMs: number = Date.now(), limit: number = MAX_DUE_PER_BAT
 function takeDueRanch(nowMs: number = Date.now(), limit: number = MAX_DUE_PER_BATCH): DueTarget[] {
     if (!isEnabled()) return [];
     const s = current();
-    const due = listDueRanch(s, nowMs, limit, blacklistSet());
+    const due = listDueRanch(s, nowMs, limit, ranchBlacklistSet());
     for (const t of due) markRanchVisiting(s, t.gid, nowMs);
     if (due.length) scheduleSave();
     return due;
 }
 
-function farmDueTime(): number { return isEnabled() ? nextFarmDueAt(current(), blacklistSet()) : 0; }
-function ranchDueTime(): number { return isEnabled() ? nextRanchDueAt(current(), blacklistSet()) : 0; }
+function farmDueTime(): number { return isEnabled() && isFarmFriendTimetableActive() ? nextFarmDueAt(current(), blacklistSet()) : 0; }
+function ranchDueTime(): number { return isEnabled() && isRanchFriendTimetableActive() ? nextRanchDueAt(current(), ranchBlacklistSet()) : 0; }
 
 const farmTried: Map<number, number> = new Map();
 const ranchTried: Map<number, number> = new Map();
 let pagesTurned = 0;
+let miscWaitSinceMs = 0;
+let miscForceAllowUntilMs = 0;
 
 function probeExclude(exclude?: Set<number>): Set<number> {
     const ex = new Set<number>([...blacklistSet(), ...(exclude || [])]);
+    const me = selfGid();
+    if (me > 0) ex.add(me);
+    return ex;
+}
+
+function ranchProbeExclude(exclude?: Set<number>): Set<number> {
+    const ex = new Set<number>([...ranchBlacklistSet(), ...(exclude || [])]);
     const me = selfGid();
     if (me > 0) ex.add(me);
     return ex;
@@ -502,10 +562,10 @@ function probeTargets(friends: any[], exclude?: Set<number>, nowMs: number = Dat
     return rows;
 }
 
-/** 本轮要探的好友牧场 */
+/** 本轮要探的好友牧场（开启补牧草时大号不因已知产出时间被跳过，且优先排最前） */
 function ranchProbeTargets(friends: any[], exclude?: Set<number>, nowMs: number = Date.now()): any[] {
     if (!isEnabled()) return [];
-    const rows = pickRanchProbes(current(), friends, nowMs, PROBE_MAX_PER_ROUND, probeExclude(exclude), ranchTried);
+    const rows = pickRanchProbes(current(), friends, nowMs, PROBE_MAX_PER_ROUND, ranchProbeExclude(exclude), ranchTried, ranchAlwaysIncludeSet());
     for (const f of rows) ranchTried.set(num(f.gid), nowMs);
     return rows;
 }
@@ -519,7 +579,7 @@ function hasFarmProbeWork(friends: any[], nowMs: number = Date.now()): boolean {
 /** 还有没有要探的好友牧场（不取出） */
 function hasRanchProbeWork(friends: any[], nowMs: number = Date.now()): boolean {
     if (!isEnabled()) return false;
-    return pickRanchProbes(current(), friends, nowMs, 1, probeExclude(), ranchTried).length > 0;
+    return pickRanchProbes(current(), friends, nowMs, 1, ranchProbeExclude(), ranchTried, ranchAlwaysIncludeSet()).length > 0;
 }
 
 /** 好友牧场进不去（没开牧场 / 拒绝拜访）：1 小时内不再探，免得每轮都试 */
@@ -537,11 +597,23 @@ function nextPageTurn(): { gapMs: number; restMs: number; count: number } {
 /** worker 注册：自家收获 / 自家牧场定时 / 好友巡查是否在跑 */
 function setBusyProbe(fn: typeof busyProbe): void { busyProbe = fn; }
 
-/** 杂项（任务、礼包、图鉴、活动、商店、每日福利等）现在是否该让路给收获 / 偷菜 / 帮忙。 */
+/** 杂项（任务、礼包、图鉴、活动、商店、每日福利等）现在是否该让路给收获 / 偷菜 / 帮忙；连续让路超 10 分钟强制放行一次。 */
 function miscShouldWait(nowMs: number = Date.now()): boolean {
+    if (miscForceAllowUntilMs > 0 && nowMs < miscForceAllowUntilMs) return false;
     let probe = { busy: false, times: [] as number[] };
     try { if (busyProbe) probe = busyProbe(); } catch { /* ignore */ }
-    return shouldMiscWait({ nowMs, busy: probe.busy, times: [...probe.times, farmDueTime(), ranchDueTime()] });
+    const wait = shouldMiscWait({ nowMs, busy: probe.busy, times: [...probe.times, farmDueTime(), ranchDueTime()] });
+    if (!wait) {
+        miscWaitSinceMs = 0;
+        return false;
+    }
+    if (miscWaitSinceMs === 0) miscWaitSinceMs = nowMs;
+    if (nowMs - miscWaitSinceMs >= MISC_MAX_WAIT_MS) {
+        miscWaitSinceMs = 0;
+        miscForceAllowUntilMs = nowMs + MISC_FORCE_ALLOW_MS;
+        return false;
+    }
+    return true;
 }
 
 /** 给前端的一行：本地毫秒；*SeenAt = 进去读过的时间（0 = 还没扫描过成熟时间） */
@@ -588,6 +660,8 @@ function resetTimetableRuntime(): void {
     farmTried.clear();
     ranchTried.clear();
     pagesTurned = 0;
+    miscWaitSinceMs = 0;
+    miscForceAllowUntilMs = 0;
     flushNow();
     loadedFor = null;
     state = emptyState();
@@ -600,6 +674,9 @@ module.exports = {
     PROBE_PER_SCAN,
     MAX_DUE_PER_BATCH,
     MISC_QUIET_WINDOW_MS,
+    MISC_STALE_DUE_MS,
+    MISC_MAX_WAIT_MS,
+    MISC_FORCE_ALLOW_MS,
     emptyState,
     nextMatureSec,
     nextHelpSecFromPlant,

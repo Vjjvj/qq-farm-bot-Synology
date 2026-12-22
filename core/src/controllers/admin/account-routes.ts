@@ -243,7 +243,11 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
     app.get('/api/fnos/overview-cache', (req: Request, res: Response) => {
         const id = getAccId(ctx, req);
         if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
-        res.json({ ok: true, data: require('../../runtime/fnos-overview-cache').getOverviewCache().get(id) });
+        const data = require('../../runtime/fnos-overview-cache').getOverviewCache().get(id);
+        // 2026-12-22 今日农场 / 今日牧场的经验、资产、库存净增减（按账号持久化的当天基准）
+        let todayDelta = null;
+        try { todayDelta = require('../../runtime/fnos-today-delta').getTodayDeltaTracker().view(id); } catch { /* 读不到就不带 */ }
+        res.json({ ok: true, data: { ...data, todayDelta } });
     });
 
     // API: 清空当前账号运行日志
@@ -439,7 +443,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
             const friendRabbitTargetGids = Array.isArray((id ? (store.getConfigSnapshot(id) || {}) : {}).friendRabbitTargetGids) ? [...store.getConfigSnapshot(id).friendRabbitTargetGids] : [];
             const ui = store.getUI();
             const offlineReminder = store.getOfflineReminder();
-            res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, stealDelaySeconds, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, fnosIllustratedAuto, fnosQiongniangAuto, fnosQuietPriority, fnosRanch, fnosGrassLands, fnosSolar, travelAuto, friendRabbitTargetGids, ui, offlineReminder } });
+            res.json({ ok: true, data: { intervals, strategy, preferredSeed, friendQuietHours, automation, stealDelaySeconds, plantOrderRandom, plantDelaySeconds, fertilizerBuyOrganicCount, fertilizerBuyOrganicThresholdHours, fertilizerBuyNormalCount, fertilizerBuyNormalThresholdHours, fertilizerBuyCheckIntervalMinutes, bagSeedPriority, bagSeedMultiLandReservationEnabled, bagSeedLandTypes, bagSeedFallbackStrategy, autoAcceptFriendMinLevel, autoAcceptRequireOwnLevel, autoAcceptHarvestStealEnabled, autoAcceptHarvestStealHarvest, autoAcceptHarvestStealSteal, fnosIllustratedAuto, fnosQiongniangAuto, fnosQuietPriority, fnosRanch, fnosGrassLands, fnosSolar, travelAuto, travelDepart: id ? require('../../services/travel-activity').normalizeTravelDepart((store.getConfigSnapshot(id) || {}).travelDepart) : { autoDepart: true, foodId: 0, gearId: -1, petId: 0, autoInvite: false, inviteMaxCount: 5, autoBuyFood: true, autoBuyFoodGoodsId: 0 }, friendRabbitTargetGids, ui, offlineReminder } });
         } catch (e: any) {
             handleApiError(res, e);
         }

@@ -495,6 +495,30 @@ function friendExtrasEnabled(): boolean {
     try { const { ranch } = readConfigs(); return ranch.friendFeed; } catch { return false; }
 }
 
+/** 开启给好友补牧草且当前为小号时返回大号 GID（否则 0），用于优先给大号补牧草。 */
+function getFeedPriorityMasterGid(): number {
+    try {
+        const { ranch, alt } = readConfigs();
+        if (!ranch.friendFeed || !alt || !alt.enabled) return 0;
+        const masterGid = num(alt.masterGid);
+        return masterGid > 0 ? masterGid : 0;
+    } catch { return 0; }
+}
+
+/** 纯函数：将大号排到好友列表最前（保持其余好友原顺序），避免普通好友先把小号仓库牧草耗光。 */
+function prioritizeFriendsForFeed<T extends { gid?: any }>(friends: T[], masterGid?: number): T[] {
+    const list = Array.isArray(friends) ? friends : [];
+    const target = masterGid !== undefined ? num(masterGid) : getFeedPriorityMasterGid();
+    if (target <= 0 || list.length <= 1) return list.slice();
+    const head: T[] = [];
+    const tail: T[] = [];
+    for (const item of list) {
+        if (num(item && item.gid) === target) head.push(item);
+        else tail.push(item);
+    }
+    return head.length ? [...head, ...tail] : list.slice();
+}
+
 /** 原有 friends 阶段开始时调用：记下可用金币、仓库牧草（含预留扣减）。 */
 function beginFriendPhase(input: { gold: number; grass?: number }): void {
     const today = (() => { try { return require('../../utils/utils').getSystemDateKey(); } catch { return ''; } })();
@@ -595,6 +619,8 @@ module.exports = {
     readRelatedGids,
     wrapFriendWanted,
     friendExtrasEnabled,
+    getFeedPriorityMasterGid,
+    prioritizeFriendsForFeed,
     beginFriendPhase,
     planFriendFeed,
     friendFeedMachine,

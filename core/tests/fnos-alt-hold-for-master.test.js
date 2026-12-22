@@ -7,7 +7,7 @@ const test = require('node:test');
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fnos-hold-'));
 process.env.QQ_FARM_DATA_DIR = DATA_DIR;
-const MASTER = 1280585737;
+const MASTER = 900000106;
 
 const store = require('../dist/models/store');
 const { normalizeFnosAltAccount, DEFAULT_FNOS_ALT_ACCOUNT } = require('../dist/services/farm/fnos-alt-account');

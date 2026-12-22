@@ -53,6 +53,27 @@ function createQingMeiActivityService(deps: any) {
     let resolvedShareSource = QINGMEI_SHARE_SOURCE;
     let resolvedShareScene = QINGMEI_SHARE_SCENE;
     let resolvedActivityName = '青酿换万金';
+    let resolvedDailySeed: any = null;
+
+    function currentAccountId(): string {
+        return String(process.env.FARM_ACCOUNT_ID || '');
+    }
+
+    function qiongniangData(): any {
+        try {
+            return require('../qiongniang-data');
+        } catch {
+            return null;
+        }
+    }
+
+    function todayDateKey(): string {
+        try {
+            const key = getSystemDateKey();
+            if (key) return String(key);
+        } catch {}
+        return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    }
 
     async function operateQingMei(requestType: any, payload: any, expectedErrorCodes: number[] = []): Promise<any> {
         const body = Buffer.from(requestType.encode(requestType.create(payload)).finish());
@@ -121,8 +142,14 @@ function createQingMeiActivityService(deps: any) {
                         || (int64Number(content.type) === 4 && (!groupId || int64String(content.group_id) === groupId));
                 });
                 applyResolvedActivity(brewEntry.activity, dailyEntry?.activity, brewEntry.qingmei_brew);
-                const liveGrantId = int64Number(dailyEntry?.qingmei_daily_seed?.grant?.grant_id);
+                resolvedDailySeed = dailyEntry?.qingmei_daily_seed || null;
+                const liveGrantId = int64Number(resolvedDailySeed?.grant?.grant_id);
                 if (liveGrantId > 0) resolvedGrantId = liveGrantId;
+                if (resolvedDailySeed?.claimed) {
+                    const today = todayDateKey();
+                    qingMeiSeedClaimedDateKey = today;
+                    try { qiongniangData()?.markQiongniangSeedClaimed(currentAccountId(), today); } catch {}
+                }
                 return true;
             }
         } catch {}
@@ -134,6 +161,7 @@ function createQingMeiActivityService(deps: any) {
         ));
         if (!qingMeiWindow) return false;
         const windowId = String(qingMeiWindow.id || '');
+        resolvedDailySeed = null;
         if (windowId.startsWith('20261217')) {
             applyResolvedActivity({ activity_id: QIONGNIANG_BREW_ACTIVITY_ID, name: qingMeiWindow.name }, { activity_id: QIONGNIANG_DAILY_ACTIVITY_ID }, null);
         } else {
@@ -145,6 +173,13 @@ function createQingMeiActivityService(deps: any) {
     async function queryQingMeiReply(): Promise<any> {
         return operateQingMei(types.QueryActivityRequest, {
             activity_id: resolvedBrewActivityId,
+            operate_type: QUERY_QINGMEI_OPERATE_TYPE,
+        });
+    }
+
+    async function queryQingMeiDailySeedReply(): Promise<any> {
+        return operateQingMei(types.QueryActivityRequest, {
+            activity_id: resolvedDailyActivityId,
             operate_type: QUERY_QINGMEI_OPERATE_TYPE,
         });
     }
@@ -169,18 +204,27 @@ function createQingMeiActivityService(deps: any) {
             });
     }
 
-    function qingMeiDto(reply: any, ingredients: any[] | null = null) {
+    function qingMeiDto(reply: any, ingredients: any[] | null = null, dailySeedOverride: any = null) {
         const activity = reply?.data?.activity;
         const brew = reply?.data?.qingmei_brew || {};
         const quote = reply?.qingmei_quote || reply?.data?.qingmei_quote || null;
-        const dailySeed = reply?.data?.qingmei_daily_seed || null;
+        const dailySeed = dailySeedOverride || reply?.data?.qingmei_daily_seed || resolvedDailySeed || null;
         const currentRound = int64Number(brew.current_round);
         const started = int64Number(brew.base_gold) > 0;
         const maxRounds = Math.max(1, int64Number(brew.max_rounds) || 3);
         const quotePrices = (Array.isArray(brew.quote_prices) ? brew.quote_prices : []).map(int64String);
         const quoteTotals = (Array.isArray(brew.quote_totals) ? brew.quote_totals : []).map(int64String);
         const rules = textContent(activity?.extra);
-        const dailySeedClaimed = qingMeiSeedClaimedDateKey === getSystemDateKey() || !!dailySeed?.claimed;
+        const accountId = currentAccountId();
+        const today = todayDateKey();
+        const dataMod = qiongniangData();
+        const persistedClaimed = (() => {
+            try { return dataMod?.getQiongniangSeedClaimedDateKey(accountId) === today; } catch { return false; }
+        })();
+        const dailySeedClaimed = qingMeiSeedClaimedDateKey === today || persistedClaimed || !!dailySeed?.claimed;
+        const history = (() => {
+            try { return dataMod?.readQiongniangHistory(accountId) || []; } catch { return []; }
+        })();
         return {
             activityId: int64String(activity?.activity_id) === '0' ? resolvedBrewActivityId : int64String(activity?.activity_id),
             dailyActivityId: resolvedDailyActivityId,
@@ -213,6 +257,7 @@ function createQingMeiActivityService(deps: any) {
                 grantId: dailySeed ? int64String(dailySeed?.grant?.grant_id) : String(resolvedGrantId),
                 reward: itemDto(dailySeed?.grant?.item),
             },
+            history,
             actions: {
                 claimSeed: { enabled: !dailySeedClaimed, available: !dailySeedClaimed },
                 start: { enabled: ingredients === null || ingredients.length > 0, available: ingredients === null || ingredients.length > 0 },
@@ -225,12 +270,36 @@ function createQingMeiActivityService(deps: any) {
     async function getCurrentQingMeiActivity() {
         if (!(await resolveQingMeiActivities())) return null;
 
+        const accountId = currentAccountId();
+        const today = todayDateKey();
+        const dataMod = qiongniangData();
+        const alreadyKnownClaimed = qingMeiSeedClaimedDateKey === today
+            || !!resolvedDailySeed?.claimed
+            || (() => { try { return dataMod?.getQiongniangSeedClaimedDateKey(accountId) === today; } catch { return false; } })();
+
         const reply = await queryQingMeiReply();
+        let dailySeed = resolvedDailySeed || reply?.data?.qingmei_daily_seed || null;
+        if (!alreadyKnownClaimed && resolvedDailyActivityId) {
+            try {
+                const dailyReply = await queryQingMeiDailySeedReply();
+                if (dailyReply?.data?.qingmei_daily_seed) {
+                    dailySeed = dailyReply.data.qingmei_daily_seed;
+                    resolvedDailySeed = dailySeed;
+                    const liveGrantId = int64Number(dailySeed?.grant?.grant_id);
+                    if (liveGrantId > 0) resolvedGrantId = liveGrantId;
+                }
+            } catch {}
+        }
+        if (dailySeed?.claimed) {
+            qingMeiSeedClaimedDateKey = today;
+            try { dataMod?.markQiongniangSeedClaimed(accountId, today); } catch {}
+        }
+
         let ingredients: any[] | null = null;
         try {
             ingredients = qingMeiIngredients(await getBag());
         } catch {}
-        return qingMeiDto(reply, ingredients);
+        return qingMeiDto(reply, ingredients, dailySeed);
     }
 
     async function claimQingMeiDailySeed() {
@@ -251,7 +320,14 @@ function createQingMeiActivityService(deps: any) {
                 }
                 alreadyClaimed = true;
             }
-            qingMeiSeedClaimedDateKey = getSystemDateKey();
+            const today = todayDateKey();
+            qingMeiSeedClaimedDateKey = today;
+            if (resolvedDailySeed && typeof resolvedDailySeed === 'object') {
+                resolvedDailySeed = { ...resolvedDailySeed, claimed: true };
+            } else {
+                resolvedDailySeed = { claimed: true, grant: { grant_id: resolvedGrantId } };
+            }
+            try { qiongniangData()?.markQiongniangSeedClaimed(currentAccountId(), today); } catch {}
             return {
                 rewards: (Array.isArray(reply?.rewards) ? reply.rewards : []).map(itemDto),
                 message: alreadyClaimed ? `今日${resolvedItemId === QIONGNIANG_ITEM_ID ? '黑布林' : '青梅'}种子已经领取，无需重复领取` : `${resolvedItemId === QIONGNIANG_ITEM_ID ? '黑布林' : '青梅'}种子领取成功`,
@@ -292,6 +368,19 @@ function createQingMeiActivityService(deps: any) {
                 operate_type: START_QINGMEI_BREW_OPERATE_TYPE,
                 params: { ingredients },
             });
+            try {
+                const brewData = reply?.data?.qingmei_brew || {};
+                const baseGold = int64Number(brewData.base_gold) || int64Number(reply?.qingmei_brew_started?.base_gold);
+                const maxRounds = Math.max(1, int64Number(brewData.max_rounds) || 3);
+                qiongniangData()?.recordQiongniangStart(currentAccountId(), {
+                    source: 'manual',
+                    ingredientItemId: resolvedItemId,
+                    ingredientName: resolvedItemId === QIONGNIANG_ITEM_ID ? '黑布林' : '青梅',
+                    ingredientCount: Number(totalCount) || 0,
+                    baseGold,
+                    maxRounds,
+                });
+            } catch {}
             return {
                 activity: qingMeiDto(reply),
                 message: `已投入 ${totalCount} 个${resolvedItemId === QIONGNIANG_ITEM_ID ? '黑布林' : '青梅'}开始酿造`,
@@ -309,6 +398,27 @@ function createQingMeiActivityService(deps: any) {
                 params: {},
             });
             const quote = reply?.qingmei_quote || reply?.data?.qingmei_quote;
+            try {
+                const brewData = reply?.data?.qingmei_brew || {};
+                const round = int64Number(quote?.round) || int64Number(brewData.current_round);
+                const quotePrices = Array.isArray(brewData.quote_prices) ? brewData.quote_prices : [];
+                const quoteTotals = Array.isArray(brewData.quote_totals) ? brewData.quote_totals : [];
+                const unitPrice = int64Number(quote?.unit_price) || int64Number(quotePrices[round - 1]);
+                const totalGold = int64Number(quote?.total_gold) || int64Number(quoteTotals[round - 1]);
+                if (round > 0) {
+                    qiongniangData()?.recordQiongniangRound(currentAccountId(), {
+                        source: 'manual',
+                        round,
+                        unitPrice,
+                        totalGold,
+                        doubled: !!quote?.doubled,
+                        baseGold: int64Number(brewData.base_gold),
+                        maxRounds: Math.max(1, int64Number(brewData.max_rounds) || 3),
+                        ingredientItemId: resolvedItemId,
+                        ingredientName: resolvedItemId === QIONGNIANG_ITEM_ID ? '黑布林' : '青梅',
+                    });
+                }
+            } catch {}
             return {
                 quote: quote ? {
                     round: int64Number(quote.round),
@@ -327,10 +437,14 @@ function createQingMeiActivityService(deps: any) {
             await resolveQingMeiActivities();
             let sellMode = QINGMEI_SHARED_SETTLEMENT_MODE;
             try {
-                const { checkCanShare } = require('../../share');
-                const check = await checkCanShare();
+                const shareMod = require('../share');
+                const check = await shareMod.checkCanShare();
                 if (check && check.can_share) {
-                    await reportActivityShare(resolvedShareSource, resolvedShareScene);
+                    if (typeof shareMod.reportActivityShareAndWait === 'function') {
+                        await shareMod.reportActivityShareAndWait(resolvedShareSource, resolvedShareScene);
+                    } else {
+                        await reportActivityShare(resolvedShareSource, resolvedShareScene);
+                    }
                 } else {
                     sellMode = QINGMEI_NORMAL_SETTLEMENT_MODE;
                 }
@@ -346,6 +460,21 @@ function createQingMeiActivityService(deps: any) {
             const settlementReward = settlement?.reward ? [itemDto(settlement.reward)] : [];
             const rewardName = resolvedItemId === QIONGNIANG_ITEM_ID ? '金豆豆' : '金币';
             const brewName = resolvedItemId === QIONGNIANG_ITEM_ID ? '紫琼酿' : '青梅酿';
+            try {
+                const rewardItemId = int64Number(settlement?.reward?.id) || (resolvedItemId === QIONGNIANG_ITEM_ID ? 1005 : 1001);
+                const rewardAmount = int64Number(settlement?.total_gold) || int64Number(settlement?.reward?.count);
+                const actualMode = int64Number(settlement?.settlement_mode) || sellMode;
+                qiongniangData()?.recordQiongniangSettlement(currentAccountId(), {
+                    source: 'manual',
+                    sellMode: actualMode,
+                    shared: actualMode === QINGMEI_SHARED_SETTLEMENT_MODE,
+                    rewardItemId,
+                    rewardName,
+                    rewardAmount,
+                    ingredientItemId: resolvedItemId,
+                    ingredientName: resolvedItemId === QIONGNIANG_ITEM_ID ? '黑布林' : '青梅',
+                });
+            } catch {}
             return {
                 rewards: settlementReward.length > 0 ? settlementReward : (Array.isArray(reply.rewards) ? reply.rewards : []).map(itemDto),
                 settlement: settlement ? {

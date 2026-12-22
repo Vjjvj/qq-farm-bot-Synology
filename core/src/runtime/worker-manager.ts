@@ -18,6 +18,12 @@ const API_CALL_TIMEOUTS_MS: Record<string, number> = {
     scanWeatherFriends: 60000,
     getWeatherFriends: 30000,
     clearRanchIllustratedNew: 40000,
+    // 手动加好友：最多 50 条，每条间隔 2 秒
+    manualAddFriends: 240000,
+    // 手动加好友导入预览：需要拉取一次当前好友列表
+    previewManualAddFriends: 60000,
+    // 后台异步加好友：启动时需要拉取一次当前好友列表
+    startManualAddFriendsJob: 60000,
 };
 
 interface WorkerManagerOptions {

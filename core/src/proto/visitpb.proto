@@ -18,12 +18,19 @@ enum EnterReason {
     ENTER_REASON_BUBBLE = 1;
     ENTER_REASON_FRIEND = 2;
     ENTER_REASON_INTERACT = 3;
+    // 5：抓包确认，点击分享卡片进入对方农场（reason=5）以及放兔子进入好友农场都使用 5
 }
 
 // ============ 进入好友农场 ============
 message EnterRequest {
     int64 host_gid = 1;      // 好友的GID
     int32 reason = 2;        // EnterReason 进入原因
+    int32 host_type = 3;
+    int64 share_id = 4;
+    string share_open_id = 5;
+    int64 share_cfg_id = 6;
+    // 点击分享卡片抓包确认：reason=5 时带上分享链接里的 share_key
+    string share_key = 7;
 }
 
 message BriefDogInfo {
@@ -34,7 +41,11 @@ message EnterReply {
     gamepb.userpb.BasicInfo basic = 1;              // 好友基本信息
     repeated gamepb.plantpb.LandInfo lands = 2;     // 好友的所有土地
     BriefDogInfo brief_dog_info = 3;                // 好友当前上场的狗
+    // 点击分享卡片抓包确认：以游客身份进入时为 1
+    int32 is_tourist = 9;
     // field 4: nudge_info (不需要)
+    // 加好友凭证，形如 64位hex:gid。ApplyFriend 的 field 2 原样带上，不能本地拼造。
+    string apply_key = 10;
     gamepb.weatherpb.WeatherStatus weather = 13;    // 当前好友农场的现场天气（最新版权威来源）
     // 点击兔子抓包确认：field 14 为该好友农场当前社交事件（含 6011 小兔子）。
     repeated gamepb.plantpb.FarmSocialEvent social_events = 14;

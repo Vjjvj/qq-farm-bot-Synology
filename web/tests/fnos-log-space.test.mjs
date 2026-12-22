@@ -66,7 +66,7 @@ test('牧场今日汇总文字', () => {
 })
 
 test('农场今日汇总文字', () => {
-  const parts = m.fnosFarmSummaryParts({ steal: { times: 5, friends: ['琳琳', '小果'], items: { 白萝卜: 4, 胡萝卜: 1 } }, harvest: 6, fertilize: 5, plant: 3, helpWeed: 1, helpWater: 2, putWeed: 1 })
+  const parts = m.fnosFarmSummaryParts({ steal: { times: 5, friends: ['测试好友乙', '测试好友丙'], items: { 白萝卜: 4, 胡萝卜: 1 } }, harvest: 6, fertilize: 5, plant: 3, helpWeed: 1, helpWater: 2, putWeed: 1 })
   assert.equal(parts.steal, '偷取 5 次（2 位好友）：白萝卜×4、胡萝卜×1')
   assert.deepEqual(parts.actions, ['收获 6', '施肥 5', '种植 3', '除草 1', '浇水 2', '放草 1'])
   assert.equal(m.fnosFarmSummaryParts(null).steal, '偷取 0 次')
@@ -91,7 +91,11 @@ test('一张卡片：合并后的首页用 RunLogCard（农场、牧场两个空
   assert.match(card, /FNOS_LOG_SPACE_VIEWS/)
   assert.match(card, /FNOS_RANCH_SCOPE_OPTIONS/)
   assert.match(card, /log-row--ranch/)
-  assert.match(card, /ranch-log-summary/)
-  assert.match(card, /farm-log-summary/)
+  // 今日农场 / 今日牧场汇总在运行日志卡片里显示（右侧「今日收益统计」已去掉）
   assert.match(card, /今日农场/)
+  assert.match(card, /今日牧场/)
+  assert.match(card, /fnos-day-summary--farm/)
+  assert.match(card, /fnos-day-summary--ranch/)
+  assert.match(card, /操作统计/)
+  assert.doesNotMatch(dash, /今日收益统计/)
 })

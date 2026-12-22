@@ -231,6 +231,7 @@ function createOverviewWriter(options: { cache?: any, now?: () => number, interv
             if (!id || !status) return;
             const m = slot(id);
             m.status = status;
+            try { require('./fnos-today-delta').getTodayDeltaTracker().observeFarmStatus(id, status); } catch { /* 今日增减不影响概览缓存 */ }
             m.ranchOps = status.ranchOperations || m.ranchOps;
             m.ranchRemain = status.nextChecks ? status.nextChecks.ranchRemainSec : m.ranchRemain;
             schedule(id, 'farm');
@@ -241,6 +242,7 @@ function createOverviewWriter(options: { cache?: any, now?: () => number, interv
             const id = String(accountId || '');
             if (!id || !Array.isArray(items)) return;
             slot(id).items = items;
+            try { require('./fnos-today-delta').getTodayDeltaTracker().observeFarmBag(id, items); } catch { /* 同上 */ }
             schedule(id, 'farm');
         },
         onDiamond(accountId: string, diamond: unknown): void {
@@ -248,6 +250,7 @@ function createOverviewWriter(options: { cache?: any, now?: () => number, interv
             const n = Number(diamond);
             if (!id || !Number.isFinite(n)) return;
             slot(id).diamond = Math.max(0, n);
+            try { require('./fnos-today-delta').getTodayDeltaTracker().observeDiamond(id, Math.max(0, n)); } catch { /* 同上 */ }
             schedule(id, 'farm');
         },
         /** 牧场数据读取（牧场自动化每轮、牧场页面读取）；overview 视图会带生涯 */
@@ -256,6 +259,7 @@ function createOverviewWriter(options: { cache?: any, now?: () => number, interv
             if (!id || !state || state.unlocked === false) return;
             const m = slot(id);
             m.ranchState = state;
+            try { require('./fnos-today-delta').getTodayDeltaTracker().observeRanchState(id, state); } catch { /* 同上 */ }
             if (state.career) m.ranchCareer = state.career;
             schedule(id, 'ranch');
         },

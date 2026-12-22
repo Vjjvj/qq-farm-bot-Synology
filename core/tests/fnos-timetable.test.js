@@ -174,3 +174,42 @@ test('[2026-11-17] buildSnapshot：前端「还多久可偷」行带上成熟 / 
     assert.deepEqual(rows.find(r => r.gid === 22), { gid: 22, name: '乙', farmRipeAt: 0, farmHelpAt: 0, farmSeenAt: 0, farmVisitedAt: 0, ranchReadyAt: 0, ranchSeenAt: 0, ranchVisitedAt: 0 });
     assert.deepEqual(tt.readSnapshotForAccount('no-such-account-xyz'), [], '没有文件时返回空');
 });
+
+
+test('[Fix 1] shouldMiscWait：忽略过点很久无人消费的旧记录；miscShouldWait 连续让路超 10 分钟强制放行', () => {
+    const now = 10_000_000;
+    // 过点 3 分钟（> MISC_STALE_DUE_MS = 2 分钟）不再阻塞杂项
+    assert.equal(tt.shouldMiscWait({ nowMs: now, busy: false, times: [now - 3 * 60_000] }), false);
+    // 过点 30 秒（<= 2 分钟）仍短暂让路
+    assert.equal(tt.shouldMiscWait({ nowMs: now, busy: false, times: [now - 30_000] }), true);
+    // 即将到点（20 秒后）让路
+    assert.equal(tt.shouldMiscWait({ nowMs: now, busy: false, times: [now + 20_000] }), true);
+
+    // 连续让路超 10 分钟强制放行 60 秒窗口
+    tt.resetTimetableRuntime();
+    tt.setBusyProbe(() => ({ busy: true, times: [] }));
+    try {
+        assert.equal(tt.miscShouldWait(now), true);
+        assert.equal(tt.miscShouldWait(now + 5 * 60_000), true);
+        assert.equal(tt.miscShouldWait(now + tt.MISC_MAX_WAIT_MS), false, '满 10 分钟强制放行');
+        assert.equal(tt.miscShouldWait(now + tt.MISC_MAX_WAIT_MS + 10_000), false, '放行窗口内后续杂项也可执行');
+        assert.equal(tt.miscShouldWait(now + tt.MISC_MAX_WAIT_MS + tt.MISC_FORCE_ALLOW_MS + 1), true, '放行窗口结束后恢复让路');
+    } finally {
+        tt.setBusyProbe(null);
+        tt.resetTimetableRuntime();
+    }
+});
+
+test('[Fix 1 & 4] pickRanchProbes：alwaysInclude（大号补牧草）不跳过已知产出时间且排最前；牧场使用 getRanchFriendBlacklist', () => {
+    const s = tt.emptyState();
+    s.ranch['100'] = { name: '大号', readyAt: NOW_MS + 600_000, seenAt: NOW_MS, visitedAt: NOW_MS };
+    s.ranch['200'] = { name: '普通', readyAt: NOW_MS + 600_000, seenAt: NOW_MS, visitedAt: NOW_MS };
+    const friends = [{ gid: 200, level: 99 }, { gid: 300, level: 50 }, { gid: 100, level: 10 }];
+    const picked = tt.pickRanchProbes(s, friends, NOW_MS, 5, new Set(), new Map(), new Set([100]));
+    assert.deepEqual(picked.map(f => f.gid), [100, 300], '大号已知 readyAt 也不跳过且排第一位，普通已知 readyAt 仍跳过');
+
+    const src = fs.readFileSync(path.join(__dirname, '../src/services/fnos-timetable.ts'), 'utf8');
+    assert.match(src, /function ranchBlacklistSet\(\)[\s\S]*getRanchFriendBlacklist/);
+    assert.match(src, /function farmDueTime\(\)[\s\S]*isFarmFriendTimetableActive/);
+    assert.match(src, /function ranchDueTime\(\)[\s\S]*isRanchFriendTimetableActive/);
+});

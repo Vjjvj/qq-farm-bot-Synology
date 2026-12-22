@@ -24,11 +24,14 @@ const { readJsonFile, writeJsonFileAtomic } = require('../json-db');
 
 const CHECK_INTERVAL_MS = 3 * 60 * 1000;
 const FIRST_TICK_DELAY_MS = 20 * 1000;
-/** 2026-11-17 杂项让路后多久再看 */
-const MISC_RETRY_MS = 30 * 1000;
 /** 在线期间偷菜自动删除：两次 DelFriend 至少间隔 1 分钟 */
 const ONLINE_STEAL_DELETE_INTERVAL_MS = 60 * 1000;
 const ONLINE_STEAL_DELETE_REASON = '在线期间偷菜';
+/** 忽略自动删除的作物 ID（牧草：Plant 1020040 / Fruit 7001） */
+const IGNORED_STEAL_CROP_IDS = new Set<number>([1020040, 7001]);
+const IGNORED_STEAL_CROP_NAMES = new Set<string>(['牧草']);
+/** 同一次偷菜删除瞬时失败后的最大自动重试次数 */
+const ONLINE_STEAL_MAX_DELETE_RETRIES = 3;
 
 export interface FnosStealRatioConfig {
     /** 在线期间来偷菜的自动删除，默认关。2026-11-23 起偷收比阈值 / 忽略申请 / Bark / 好友页筛选 / 自动删除均已下架，旧配置里的这些字段读取时丢弃 */
@@ -95,6 +98,7 @@ interface StealRecord {
     actionType?: number;
     landId?: number;
     cropId?: number;
+    cropName?: string;
     cropCount?: number;
 }
 
@@ -104,6 +108,7 @@ export interface OnlineStealQueueItem {
     stolenAtSec: number;
     detail: string;
     reason: string;
+    retryCount?: number;
 }
 
 export interface OnlineStealSession {
@@ -172,10 +177,64 @@ function shouldNotifyOnlineStealDelete(cfg: unknown, reminder: { channel?: strin
     return !!findOnlineStealBarkChannel(reminder);
 }
 
+/** 判断该条偷菜记录是否属于「忽略自动删除」的作物（目前为牧草：plantId 1020040 / fruitId 7001 / 名称「牧草」）。 */
+function isIgnoredStealCrop(record: StealRecord | null | undefined): boolean {
+    if (!record || typeof record !== 'object') return false;
+    const cropId = Math.floor(Number(record.cropId) || 0);
+    if (cropId > 0 && IGNORED_STEAL_CROP_IDS.has(cropId)) return true;
+    const cropName = String(record.cropName || '').trim();
+    if (cropName && IGNORED_STEAL_CROP_NAMES.has(cropName)) return true;
+    if (cropId <= 0) {
+        const detail = String(record.actionDetail || '');
+        if (/(?:^|\s)偷取\s*牧草(?:\s|×|·|$)/.test(detail)) return true;
+    }
+    return false;
+}
+
+/** 识别「已不是好友 / 无效 GID」类永久错误，避免无意义重试。 */
+function isPermanentDeleteFriendError(err: unknown): boolean {
+    const msg = String((err && typeof err === 'object' && 'message' in err) ? (err as any).message : err || '');
+    return /不是好友|非好友|好友不存在|无效的好友\s*GID|not\s+friend/i.test(msg);
+}
+
+/** 删除好友失败时回滚 deletedGids：瞬时错误允许放回队列重试（受最大次数限制），超过上限则留待下次偷菜再触发，不再永久锁死。 */
+function rollbackOnlineStealDelete(
+    prev: OnlineStealSession,
+    item: OnlineStealQueueItem,
+    options?: { permanent?: boolean; maxRetries?: number },
+): { session: OnlineStealSession; requeued: boolean } {
+    const maxRetries = Math.max(0, Math.floor(Number(options?.maxRetries ?? ONLINE_STEAL_MAX_DELETE_RETRIES) || 0));
+    const gid = Math.floor(Number(item && item.gid) || 0);
+    const session: OnlineStealSession = {
+        onlineSinceSec: Math.max(0, Math.floor(Number(prev.onlineSinceSec) || 0)),
+        initialized: !!prev.initialized,
+        watermarkSec: Math.max(0, Math.floor(Number(prev.watermarkSec) || 0)),
+        baselineKeys: [...(prev.baselineKeys || [])],
+        deletedGids: (prev.deletedGids || []).map(g => Math.floor(Number(g) || 0)).filter(g => g > 0),
+        queue: (prev.queue || []).map(q => ({ ...q })),
+        nextDeleteAt: Math.max(0, Math.floor(Number(prev.nextDeleteAt) || 0)),
+    };
+    if (gid <= 0 || options?.permanent) {
+        return { session, requeued: false };
+    }
+    session.deletedGids = session.deletedGids.filter(g => g !== gid);
+    const nextRetry = Math.max(0, Math.floor(Number(item.retryCount) || 0)) + 1;
+    if (nextRetry <= maxRetries && !session.queue.some(q => q.gid === gid)) {
+        session.queue.push({
+            ...item,
+            retryCount: nextRetry,
+        });
+        return { session, requeued: true };
+    }
+    return { session, requeued: false };
+}
+
 /**
  * 从访客记录里挑出「本次上线之后才发生、且应该删除」的偷菜。
- * 会话尚未建立基线时，只记下当前记录，不删任何人（启动后第一次拉取、以及每次重连后的第一次拉取）。
- * serverTimeSec > 0 视为可靠时间，必须同时晚于 onlineSinceSec 和水位；否则走基线身份。
+ * 会话尚未建立基线时：无可靠时间戳（serverTimeSec <= 0）和上线前历史记录（serverTimeSec <= onlineSinceSec）
+ * 只写基线不删；但 serverTimeSec > onlineSinceSec 的上线后新偷菜不再被首次基线吞掉。
+ * 同秒多条记录以本轮开始前的 prevWatermark 比较，循环结束后统一推进 watermarkSec，避免同秒漏删。
+ * 命中牧草（isIgnoredStealCrop）时忽略不删，也不写入 deletedGids，同一好友后续偷其他作物仍会删除。
  * 同一 gid 只进一次队列。到点只弹出 1 人，nextDeleteAt 推到至少 minIntervalMs 之后。
  */
 function planOnlineStealDeletes(input: {
@@ -184,7 +243,13 @@ function planOnlineStealDeletes(input: {
     protectedGids?: number[];
     nowMs: number;
     minIntervalMs?: number;
-}): { session: OnlineStealSession; deleteNow: OnlineStealQueueItem | null; baselined: boolean; skipped: OnlineStealQueueItem[] } {
+}): {
+    session: OnlineStealSession;
+    deleteNow: OnlineStealQueueItem | null;
+    baselined: boolean;
+    skipped: OnlineStealQueueItem[];
+    ignoredGrass: OnlineStealQueueItem[];
+} {
     const minIntervalMs = Math.max(0, Number(input.minIntervalMs ?? ONLINE_STEAL_DELETE_INTERVAL_MS) || 0);
     const prev = input.session || beginOnlineStealSession(0);
     const session: OnlineStealSession = {
@@ -199,6 +264,7 @@ function planOnlineStealDeletes(input: {
             stolenAtSec: Math.max(0, Math.floor(Number(item && item.stolenAtSec) || 0)),
             detail: String(item && item.detail || ''),
             reason: ONLINE_STEAL_DELETE_REASON,
+            retryCount: Math.max(0, Math.floor(Number(item && item.retryCount) || 0)),
         })).filter(item => item.gid > 0),
         nextDeleteAt: Math.max(0, Math.floor(Number(prev.nextDeleteAt) || 0)),
     };
@@ -207,35 +273,33 @@ function planOnlineStealDeletes(input: {
         .filter(record => Number(record && record.actionType) === 1 && Math.floor(Number(record.visitorGid) || 0) > 0)
         .slice()
         .sort((a, b) => (Number(a.serverTimeSec) || 0) - (Number(b.serverTimeSec) || 0) || (Number(a.visitorGid) - Number(b.visitorGid)));
-    if (!session.initialized) {
-        const keys = new Set(session.baselineKeys);
-        let watermark = session.watermarkSec;
-        for (const record of steals) {
-            const at = Math.floor(Number(record.serverTimeSec) || 0);
-            if (at > watermark) watermark = at;
-            if (at <= 0) keys.add(onlineStealRecordKey(record));
-        }
-        session.watermarkSec = watermark;
-        session.baselineKeys = [...keys];
-        session.initialized = true;
-        return { session, deleteNow: null, baselined: true, skipped: [] };
-    }
+
+    const wasInitialized = session.initialized;
+    const baselined = !wasInitialized;
+    session.initialized = true;
+
     const deleted = new Set(session.deletedGids);
     const queued = new Set(session.queue.map(item => item.gid));
     const seenKeys = new Set(session.baselineKeys);
     const skipped: OnlineStealQueueItem[] = [];
-    let watermark = session.watermarkSec;
+    const ignoredGrass: OnlineStealQueueItem[] = [];
+    const prevWatermark = session.watermarkSec;
+    let nextWatermark = prevWatermark;
+
     for (const record of steals) {
         const gid = Math.floor(Number(record.visitorGid) || 0);
         const at = Math.floor(Number(record.serverTimeSec) || 0);
         if (at > 0) {
-            if (at <= session.onlineSinceSec || at <= watermark) {
-                if (at > watermark) watermark = at;
+            if (at > nextWatermark) nextWatermark = at;
+            if (at <= session.onlineSinceSec || at <= prevWatermark) {
                 continue;
             }
-            watermark = at;
         } else {
             const key = onlineStealRecordKey(record);
+            if (!wasInitialized) {
+                seenKeys.add(key);
+                continue;
+            }
             if (seenKeys.has(key)) continue;
             seenKeys.add(key);
         }
@@ -247,6 +311,10 @@ function planOnlineStealDeletes(input: {
             detail: String(record.actionDetail || '偷取作物'),
             reason: ONLINE_STEAL_DELETE_REASON,
         };
+        if (isIgnoredStealCrop(record)) {
+            ignoredGrass.push(item);
+            continue;
+        }
         if (protectedSet.has(gid)) {
             skipped.push(item);
             continue;
@@ -255,7 +323,7 @@ function planOnlineStealDeletes(input: {
         session.queue.push(item);
         queued.add(gid);
     }
-    session.watermarkSec = watermark;
+    session.watermarkSec = nextWatermark;
     session.baselineKeys = [...seenKeys];
     const now = Math.floor(Number(input.nowMs) || 0);
     let deleteNow: OnlineStealQueueItem | null = null;
@@ -274,7 +342,7 @@ function planOnlineStealDeletes(input: {
         break;
     }
     session.deletedGids = [...deleted];
-    return { session, deleteNow, baselined: false, skipped };
+    return { session, deleteNow, baselined, skipped, ignoredGrass };
 }
 
 function accountConfigDir(): string {
@@ -439,12 +507,11 @@ function scheduleOnlineStealDrain(waitMs: number): void {
     try { activeScheduler.setTimeoutTask('fnos_online_steal_delete', wait, activeTick); } catch { /* ignore */ }
 }
 
-/** 开关关掉后清掉基线和排队，下次打开重新做基线，避免把关闭期间的记录当成新偷菜。已删过的 gid 仍保留。 */
+/** 开关关掉后清零上线时刻、基线和排队，下次重新打开时以重开时刻为起点建基线，避免误删关闭期间的偷菜。已删过的 gid 仍保留。 */
 function pauseOnlineStealWatch(): void {
     if (!onlineSession) return;
     const deletedGids = onlineSession.deletedGids;
-    const since = onlineSession.onlineSinceSec;
-    onlineSession = beginOnlineStealSession(since);
+    onlineSession = beginOnlineStealSession(0);
     onlineSession.deletedGids = deletedGids;
 }
 
@@ -487,13 +554,19 @@ async function runAutoDeleteOnlineStealer(cfg: FnosStealRatioConfig): Promise<vo
         pauseOnlineStealWatch();
         return;
     }
-    if (!onlineSession || onlineSession.onlineSinceSec <= 0) noteFnosOnlineSession();
+    if (!onlineSession || onlineSession.onlineSinceSec <= 0) {
+        const prevDeleted = onlineSession ? onlineSession.deletedGids : [];
+        noteFnosOnlineSession();
+        if (onlineSession && prevDeleted.length > 0) {
+            onlineSession.deletedGids = [...prevDeleted];
+        }
+    }
     const { getInteractRecords } = require('../interact');
     const { deleteFriend } = require('./visit-strategy');
     const { log, logWarn } = require('../../utils/utils');
     let records: StealRecord[] = [];
     try {
-        records = await getInteractRecords('low');
+        records = await getInteractRecords('normal');
     } catch (e: any) {
         logWarn('偷收比', `读取访客记录失败，本轮不删除在线期间偷菜的人：${e && e.message ? e.message : e}`, {
             module: 'friend', event: '在线期间偷菜', result: 'error',
@@ -511,6 +584,12 @@ async function runAutoDeleteOnlineStealer(cfg: FnosStealRatioConfig): Promise<vo
     if (planned.baselined) {
         log('偷收比', '已记下本次上线后的访客记录作为基线，只删除之后新检测到的偷菜（掉线期间和历史记录不删）', {
             module: 'friend', event: '在线期间偷菜', result: 'ok', onlineSinceSec: onlineSession.onlineSinceSec,
+        });
+    }
+    for (const ignored of planned.ignoredGrass) {
+        const when = formatOnlineStealWhen(ignored.stolenAtSec);
+        log('偷收比', `忽略 ${ignored.name}（GID ${ignored.gid}）：${when} ${ignored.detail}（偷牧草不删除）`, {
+            module: 'friend', event: '在线期间偷菜', result: 'ignored', friendGid: ignored.gid, friendName: ignored.name,
         });
     }
     for (const skipped of planned.skipped) {
@@ -542,7 +621,18 @@ async function runAutoDeleteOnlineStealer(cfg: FnosStealRatioConfig): Promise<vo
             });
             await notifyOnlineStealDeleted(cfg, target);
         } catch (e: any) {
-            logWarn('偷收比', `删除 ${target.name}（GID ${target.gid}）失败：${when} 来偷菜，原因：${ONLINE_STEAL_DELETE_REASON}。${e && e.message ? e.message : e}`, {
+            const permanent = isPermanentDeleteFriendError(e);
+            let retryNote = '';
+            if (onlineSession) {
+                const rolled = rollbackOnlineStealDelete(onlineSession, target, { permanent });
+                onlineSession = rolled.session;
+                retryNote = permanent
+                    ? '（永久错误，不再重试）'
+                    : rolled.requeued
+                        ? '（已放回队列稍后重试）'
+                        : '（已达重试上限，后续再偷仍会触发删除）';
+            }
+            logWarn('偷收比', `删除 ${target.name}（GID ${target.gid}）失败：${when} 来偷菜，原因：${ONLINE_STEAL_DELETE_REASON}${retryNote}。${e && e.message ? e.message : e}`, {
                 module: 'friend', event: '在线期间偷菜', result: 'error', friendGid: target.gid, friendName: target.name,
             });
         }
@@ -562,12 +652,10 @@ function startFnosStealRatio(scheduler: any, runExclusive: (name: string, fn: ()
     resetFnosStealRatioRuntime();
     // 登录成功回调里已经记过上线时刻时不要再记一次，否则会把时刻推晚并清掉基线
     if (!onlineSession || onlineSession.onlineSinceSec <= 0) noteFnosOnlineSession();
-    // 2026-11-17 偷收比统计是杂项：自家收获 / 偷菜 / 帮忙即将到点或好友巡查在跑时先不做，30 秒后再看
-    const fnosMiscWait = () => { try { return !!require('../fnos-timetable').miscShouldWait(); } catch { return false; } };
-    const tick = (): Promise<any> => (require('../fnos-quiet-priority').isFnosIdleActive() ? Promise.resolve(null) /* 空闲时只保留心跳：本次跳过 */ : fnosMiscWait() ? (() => {
-        try { scheduler.setTimeoutTask('fnos_steal_ratio_soon', MISC_RETRY_MS, tick); } catch { /* ignore */ }
-        return Promise.resolve(null);
-    })() : runExclusive('fnos_steal_ratio', () => runFnosStealRatioTick())).catch((e: any) => {
+    const tick = (): Promise<any> => (require('../fnos-quiet-priority').isFnosIdleActive()
+        ? Promise.resolve(null) /* 空闲时只保留心跳：本次跳过 */
+        : runExclusive('fnos_steal_ratio', () => runFnosStealRatioTick())
+    ).catch((e: any) => {
         try {
             require('../../utils/utils').logWarn('偷收比', `检查出错：${e && e.message ? e.message : e}`, {
                 module: 'friend', event: '偷收比', result: 'error',
@@ -588,7 +676,7 @@ function onFnosStealRatioConfigChanged(): void {
 }
 
 function describeFnosStealRatio(cfg: FnosStealRatioConfig): string {
-    if (cfg.autoDeleteOnlineStealer) return '在线期间来偷菜自动删除已启用（只删本次上线后新检测到的偷菜；排除大号和小号）';
+    if (cfg.autoDeleteOnlineStealer) return '在线期间来偷菜自动删除已启用（只删本次上线后新检测到的偷菜；忽略偷牧草，排除大号和小号）';
     return '在线期间来偷菜自动删除未启用';
 }
 
@@ -598,11 +686,17 @@ module.exports = {
     CHECK_INTERVAL_MS,
     ONLINE_STEAL_DELETE_INTERVAL_MS,
     ONLINE_STEAL_DELETE_REASON,
+    IGNORED_STEAL_CROP_IDS,
+    ONLINE_STEAL_MAX_DELETE_RETRIES,
     normalizeFnosStealRatio,
     readFnosStealRatio,
     collectProtectedGids,
+    isIgnoredStealCrop,
+    isPermanentDeleteFriendError,
+    rollbackOnlineStealDelete,
     beginOnlineStealSession,
     planOnlineStealDeletes,
+    pauseOnlineStealWatch,
     collectOnlineStealProtectedGids,
     shouldNotifyOnlineStealDelete,
     noteFnosOnlineSession,

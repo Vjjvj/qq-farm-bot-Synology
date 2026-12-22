@@ -313,13 +313,13 @@ test('2026-11-17 给好友加牧草来源：默认仓库牧草 7001（不带 use
     const feeds = () => sent.filter(([x]) => x === 'addGrass').map(([, input]) => input);
     // 好友 1：要 3 份，仓库 5 → 加 3，不带 use_gold，instance_id 来自好友 facilities
     feedCount = 554;
-    const r = await friends.automateFriend(1269220833, fr.wrapFriendWanted(1269220833, () => false));
-    assert.deepEqual(feeds(), [{ instance_id: '20007', add_count: 3, host_gid: '1269220833' }]);
+    const r = await friends.automateFriend(900000105, fr.wrapFriendWanted(900000105, () => false));
+    assert.deepEqual(feeds(), [{ instance_id: '20007', add_count: 3, host_gid: '900000105' }]);
     assert.ok(r.results.some(o => o.action === 'fnosFeedFriend' && /用农场仓库牧草，剩 2 份/.test(o.notice)));
     // 好友 2：要 3 份，仓库剩 2 → 只加 2，记日志
     sent.length = 0; feedCount = 477;
-    await friends.automateFriend(1171432325, fr.wrapFriendWanted(1171432325, () => false));
-    assert.deepEqual(feeds(), [{ instance_id: '20007', add_count: 2, host_gid: '1171432325' }]);
+    await friends.automateFriend(900000104, fr.wrapFriendWanted(900000104, () => false));
+    assert.deepEqual(feeds(), [{ instance_id: '20007', add_count: 2, host_gid: '900000104' }]);
     assert.equal(logs.filter(l => /仓库牧草（7001）不够/.test(l)).length, 1);
     // 好友 3：仓库没了 → 不加、不用金币；日志不重复
     sent.length = 0;
@@ -380,4 +380,17 @@ test('2026-11-25 帮忙生产并入原有：旧 friendHelpProduce=true 且原有
     assert.equal(raw.includes('friendHelpProduce'), false);
     assert.match(raw, /"ranch_friend_produce": true/);
     fs.rmSync(dir, { recursive: true, force: true });
+});
+
+
+test('[Fix 4] prioritizeFriendsForFeed：小号补牧草时大号排最前，其余好友顺序不变', () => {
+    const fnosRanch = require('../dist/services/ranch/fnos-ranch');
+    const list = [{ gid: 11, name: 'A' }, { gid: 22, name: 'Master' }, { gid: 33, name: 'B' }];
+    assert.deepEqual(fnosRanch.prioritizeFriendsForFeed(list, 22).map(x => x.gid), [22, 11, 33]);
+    assert.deepEqual(fnosRanch.prioritizeFriendsForFeed(list, 0).map(x => x.gid), [11, 22, 33]);
+    assert.deepEqual(fnosRanch.prioritizeFriendsForFeed(list, 999).map(x => x.gid), [11, 22, 33]);
+
+    const autoSrc = fs.readFileSync(path.join(__dirname, '../src/services/ranch/automation.ts'), 'utf8');
+    assert.match(autoSrc, /statusDecides = \(\) => !wanted\('stroke'\) && !wanted\('putMosquito'\) && !fnosRanch\.friendExtrasEnabled\(\)/);
+    assert.match(autoSrc, /const miscRetryAt = miscWait && hasPendingRanchMisc \? lastCycleEndAt \+ 30_000 : Infinity/);
 });

@@ -775,6 +775,8 @@ export interface VisitFriendOptions {
     helpWaterOnly?: boolean;
     /** 进入已打开的好友农场后尝试放小兔子 */
     allowRabbit?: boolean;
+    /** 进入已打开的好友农场后尝试放黄金虫（目标沿用放兔子好友名单） */
+    allowGoldenBug?: boolean;
 }
 
 /**
@@ -809,17 +811,30 @@ export async function visitFriend(
         && !helpBlockedByExpLimit;
     const rabbitEnabled: boolean = options.allowRabbit !== false
         && !!isAutomationOn('friend_rabbit');
+    const goldenBugEnabled: boolean = options.allowGoldenBug !== false
+        && !!isAutomationOn('friend_golden_bug');
+    const placementEnabled: boolean = rabbitEnabled || goldenBugEnabled;
 
-    if (rabbitEnabled && !stealEnabled && !badEnabled && !helpEnabled) {
-        try {
-            const rabbit = require('../friend-rabbit');
-            if (rabbit.isDailyLimitReached() || !(await rabbit.canStartRabbitRound())) {
-                return { acted: false, entered: false, status: 'no_action' };
-            }
-        } catch { /* 检查失败时仍尝试进入，由放兔子流程自行跳过 */ }
+    if (placementEnabled && !stealEnabled && !badEnabled && !helpEnabled) {
+        let rabbitReady = false;
+        let goldenBugReady = false;
+        if (rabbitEnabled) {
+            try {
+                const rabbit = require('../friend-rabbit');
+                rabbitReady = !(rabbit.isDailyLimitReached() || !(await rabbit.canStartRabbitRound()));
+            } catch { rabbitReady = true; /* 检查失败时仍尝试进入，由放兔子流程自行跳过 */ }
+        }
+        if (goldenBugEnabled) {
+            try {
+                goldenBugReady = await require('../friend-golden-bug').canStartGoldenBugRound();
+            } catch { goldenBugReady = true; }
+        }
+        if (!rabbitReady && !goldenBugReady) {
+            return { acted: false, entered: false, status: 'no_action' };
+        }
     }
 
-    if (!stealEnabled && !badEnabled && !helpEnabled && !rabbitEnabled) {
+    if (!stealEnabled && !badEnabled && !helpEnabled && !placementEnabled) {
         // 这一轮对这位好友无事可做：一个请求都不发
         return {
             acted: false,
@@ -830,7 +845,7 @@ export async function visitFriend(
 
     let enterReply: any;
     try {
-        const rabbitOnly = rabbitEnabled && !stealEnabled && !badEnabled && !helpEnabled;
+        const rabbitOnly = placementEnabled && !stealEnabled && !badEnabled && !helpEnabled;
         enterReply = await enterFriendFarm(gid, 'normal', rabbitOnly ? 5 : 2);
     } catch (e: any) {
         // 连接异常交给整轮巡查处理，不能当作单个好友失败后继续扫名单。
@@ -864,6 +879,19 @@ export async function visitFriend(
                     totalActions.rabbit = (totalActions.rabbit || 0) + 1;
                 }
             } catch { /* 放兔子失败不影响偷菜/帮忙/捣乱 */ }
+        }
+        if (goldenBugEnabled) {
+            try {
+                const goldenBugResult: any = await require('../friend-golden-bug').tryAutoPlaceGoldenBug(
+                    { gid, name },
+                    enterReply,
+                    { accountId, myGid },
+                );
+                if (goldenBugResult?.placed) {
+                    actions.push('放黄金虫');
+                    totalActions.goldenBug = (totalActions.goldenBug || 0) + 1;
+                }
+            } catch { /* 放黄金虫失败不影响其他好友操作 */ }
         }
 
         if (lands.length === 0) {

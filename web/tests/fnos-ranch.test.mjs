@@ -113,6 +113,17 @@ test('2026-11-17 牧场策略独立页：飞牛牧场增强 fnosRanch 跟着移�
   assert.match(strategy, /fnosRanch: fnosRanchForSave\(model\.value\.fnosRanch\)/)
   // 2026-12-19 「大小号协作」「活动设置」移到「策略」页，牧场设置页只剩账号管理与系统设置
   assert.match(read('views/Settings.vue'), /settingsRemainingTabs: SettingsTab\[\] = \['account', 'system'\]/)
-  assert.match(read('views/FarmStrategy.vue'), /'farm', 'ranch', 'automation', 'fnos-coop', 'fnos-alt'/)
+  // 2026-12-20 自动控制、大小号、活动设置并入「策略 → 农场」，策略页只剩「农场」「牧场」两个页签
+  const hub = read('views/FarmStrategy.vue')
+  assert.match(hub, /<NTab name="farm">/)
+  assert.match(hub, /<NTab name="ranch">/)
+  assert.doesNotMatch(hub, /<NTab name="(automation|fnos-coop|fnos-alt)">/)
+  assert.match(hub, /mergedIntoFarm = \['automation', 'fnos-coop', 'fnos-alt'\]/)
+  const settings = read('views/Settings.vue')
+  assert.match(settings, /<AutomationSettingsForm\s+v-model="localAutomationSettings"\s+single-column/)
+  assert.match(settings, /section="coop"\s+single-column/)
+  assert.match(settings, /section="activity"\s+single-column/)
+  assert.match(settings, /movedToStrategy: Record<string, string> = \{ 'strategy': 'farm', 'automation': 'farm', 'fnos-coop': 'farm', 'fnos-alt': 'farm' \}/)
+  assert.match(read('components/settings/AutomationSettingsForm.vue'), /'automation-card-layout--single': inRanch \|\| singleColumn/)
   assert.match(read('utils/fnos-log-space.ts'), /ranch_task_claim,ranch_daily_share,ranch_daily_benefit/)
 })

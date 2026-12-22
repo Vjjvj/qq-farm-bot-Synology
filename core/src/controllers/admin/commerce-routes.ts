@@ -6,6 +6,13 @@ const { getAccId } = require('./middleware');
 const store = require('../../models/store');
 
 const ERROR_MESSAGES: Record<string, string> = {
+    INVALID_SHOP_ID: '商店信息无效，请刷新后重试',
+    SHOP_NOT_FOUND: '商店不存在或不支持查看',
+    SHOP_NOT_PURCHASABLE: '该商店不支持在此购买',
+    PREMIUM_CONFIRM_REQUIRED: '该商品使用非金币货币购买，请确认后再购买',
+    SHOP_BALANCE_UNAVAILABLE: '货币余额未确认，请刷新后重试',
+    GOODS_SOLD_OUT: '商品已售罄',
+    SHOP_OFFER_CHANGED: '商品价格已变化，请刷新后重新确认',
     INVALID_GOODS_ID: '商品信息无效，请刷新商城后重试',
     INVALID_PURCHASE_COUNT: '购买数量必须是有效的正整数',
     GOODS_NOT_FOUND: '商品已不在当前商城中，请刷新后重试',
@@ -115,6 +122,21 @@ function mountCommerceRoutes(app: Application, ctx: AdminContext): void {
 
     app.post('/api/mystery-shop/purchase', withAccount((accountId: string, req: Request) => (
         ctx.provider.purchaseMysteryOffer(accountId, req.body?.npcId)
+    )));
+
+    // 游戏商店（ShopService）：商店分类、货架与手动购买。
+    app.get('/api/game-shop', withAccount((accountId: string) => ctx.provider.listGameShops(accountId)));
+    app.get('/api/game-shop/:shopId', withAccount((accountId: string, req: Request) => (
+        ctx.provider.getGameShop(accountId, req.params.shopId)
+    )));
+    app.post('/api/game-shop/purchase', withAccount((accountId: string, req: Request) => (
+        ctx.provider.purchaseGameShopGoods(accountId, {
+            shopId: req.body?.shopId,
+            goodsId: req.body?.goodsId,
+            count: req.body?.count,
+            expectedPrice: req.body?.expectedPrice,
+            confirmPremium: req.body?.confirmPremium === true,
+        })
     )));
 }
 

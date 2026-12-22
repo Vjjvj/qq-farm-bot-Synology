@@ -699,6 +699,10 @@ async function sellAllFruits(): Promise<void> {
             const id: number = toNum(item.id);
             // 牧草也是农场果实，保留所有批次供牧草机使用。
             if (id === 7001) continue;
+            // 琼酿换万金活动开启自动酿造期间，保留黑布林果实（40017）供酿造使用。
+            try {
+                if (require('./fnos-qiongniang-activity').shouldProtectQiongniangFruit(id)) continue;
+            } catch {}
             const count: number = toNum(item.count);
             const expireTime: number = getItemExpireTime(item);
             if (isFruitItemId(id) && count > 0

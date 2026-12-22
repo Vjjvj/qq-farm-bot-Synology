@@ -384,14 +384,14 @@ async function inspectFriendFarmWeather(friend: any, force = false): Promise<any
 async function performFriendFarmWeatherInspection(gid: string, cached: any): Promise<any> {
     let entered = false;
     try {
-        const reply = await enterFriendFarm(Number(gid), 'low');
+        const reply = await enterFriendFarm(Number(gid), 'normal');
         entered = true;
         const inspection = friendInspectionFromEnterReply(gid, reply);
         friendWeatherCache.set(gid, inspection);
         return inspection;
     } catch (error: any) {
         if (cached) return { ...cached, error: String(error?.message || error || '现场天气检查失败') };
-        const inspection = {
+        return {
             gid,
             basic: null,
             rawWeather: null,
@@ -399,10 +399,8 @@ async function performFriendFarmWeatherInspection(gid: string, cached: any): Pro
             inspectedAt: getServerTimeSec(),
             error: String(error?.message || error || '现场天气检查失败'),
         };
-        friendWeatherCache.set(gid, inspection);
-        return inspection;
     } finally {
-        if (entered) await leaveFriendFarm(Number(gid), 'low');
+        if (entered) await leaveFriendFarm(Number(gid), 'normal');
     }
 }
 

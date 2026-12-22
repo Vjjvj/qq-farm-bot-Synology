@@ -202,11 +202,20 @@ let activeTick: (() => Promise<any>) | null = null;
 function startFnosSolarAuto(scheduler: any, runExclusive: (name: string, fn: () => Promise<any>) => Promise<any>): void {
     rt.lastLog = '';
     rt.nextAt = 0;
-    const skip = () => {
-        try { if (require('./fnos-quiet-priority').isFnosIdleActive()) return true; } catch { /* ignore */ }
+    const quietIdle = () => {
+        try { return !!require('./fnos-quiet-priority').isFnosIdleActive(); } catch { return false; }
+    };
+    const miscWait = () => {
         try { return !!require('./fnos-timetable').miscShouldWait(); } catch { return false; }
     };
-    const tick = () => (skip() ? Promise.resolve(null) : runExclusive('fnos_solar', () => runSolarTick())).catch(() => null);
+    const tick = () => {
+        if (quietIdle()) return Promise.resolve(null);
+        if (miscWait()) {
+            scheduler.setTimeoutTask('fnos_solar_misc_retry', 30_000, tick);
+            return Promise.resolve(null);
+        }
+        return runExclusive('fnos_solar', () => runSolarTick()).catch(() => null);
+    };
     activeScheduler = scheduler;
     activeTick = tick;
     scheduler.setTimeoutTask('fnos_solar_first', FIRST_TICK_DELAY_MS, tick);

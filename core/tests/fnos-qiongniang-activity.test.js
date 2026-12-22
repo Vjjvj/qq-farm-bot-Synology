@@ -347,3 +347,174 @@ test('自动领取 / 自动酿造可分别关闭：关掉的那一项不发请�
     assert.equal(await qiongniang.runQiongniangTick(11e12), false);
     assert.deepEqual(state.calls, []);
 });
+
+test('黑布林果实（40017）在活动期且开启自动酿造时受仓库自动出售保护', () => {
+    reset();
+    assert.equal(qiongniang.shouldProtectQiongniangFruit(40017, 1797668000), true);
+    assert.equal(qiongniang.shouldProtectQiongniangFruit(40001, 1797668000), false);
+
+    store.applyConfigSnapshot({ fnosQiongniangAuto: { autoClaim: true, autoBrew: false } }, { accountId: '7' });
+    assert.equal(qiongniang.shouldProtectQiongniangFruit(40017, 1797668000), false);
+
+    store.applyConfigSnapshot({ fnosQiongniangAuto: { autoClaim: true, autoBrew: true } }, { accountId: '7' });
+    assert.equal(qiongniang.shouldProtectQiongniangFruit(40017, 1798214400), false);
+});
+
+test('自动酿造记录每轮升级日志并持久化酿造与出售历史（含自动/手动与 50 条上限）', async () => {
+    reset();
+    const qiongniangData = require('../dist/services/qiongniang-data');
+    const historyFile = qiongniangData.historyFilePath('7');
+    if (fs.existsSync(historyFile)) fs.unlinkSync(historyFile);
+
+    state.claimed = true;
+    assert.equal(await qiongniang.runQiongniangTick(12e12), true);
+    assert.ok(logs.some(line => line.includes('第 1/3 轮升级完成')), logs.join('\n'));
+    assert.ok(logs.some(line => line.includes('第 2/3 轮升级完成')), logs.join('\n'));
+    assert.ok(logs.some(line => line.includes('第 3/3 轮升级完成')), logs.join('\n'));
+
+    const records = qiongniangData.readQiongniangHistory('7');
+    assert.equal(records.length, 1);
+    assert.equal(records[0].source, 'auto');
+    assert.equal(records[0].status, 'settled');
+    assert.equal(records[0].ingredientCount, 11);
+    assert.equal(records[0].baseGold, 1385);
+    assert.equal(records[0].rounds.length, 3);
+    assert.deepEqual(records[0].rounds.map(r => r.round), [1, 2, 3]);
+    assert.equal(records[0].shared, true);
+    assert.equal(records[0].sellMode, 2);
+    assert.equal(records[0].rewardAmount, 3015);
+    assert.equal(records[0].rewardName, '金豆豆');
+});
+
+test('活动中心接口准确查询每日种子已领取状态，并记录手动酿造与分享出售历史', async () => {
+    reset();
+    const qiongniangData = require('../dist/services/qiongniang-data');
+    const historyFile = qiongniangData.historyFilePath('7');
+    if (fs.existsSync(historyFile)) fs.unlinkSync(historyFile);
+
+    const { createQingMeiActivityService } = require('../dist/services/activity-center/qingmei');
+    const { GatewayError } = require('../dist/utils/network');
+    let dailyQueried = false;
+    let manualBrew = emptyBrew();
+    let listOmitsDailyClaimed = true;
+
+    const svc = createQingMeiActivityService({
+        types,
+        GatewayError,
+        sendMsgAsync: async (service, method, body) => {
+            if (service === 'gamepb.activitypb.ActivityService' && method === 'List') {
+                const daily = dailyActivity();
+                if (listOmitsDailyClaimed) daily.qingmei_daily_seed = { claimed: false, grant: { grant_id: 5, item: { item_id: 20017, count: 24 } } };
+                return {
+                    body: types.ActivityListReply.encode({
+                        activities: [{
+                            activity: { activity_id: 2026121700, type: 1, name: '琼酿换万金', begin_time: 1797573600, end_time: 1798214399 },
+                            children: [daily, { ...brewActivity(), qingmei_brew: { ...manualBrew } }],
+                        }],
+                    }).finish(),
+                };
+            }
+            if (service === 'gamepb.activitypb.ActivityService' && method === 'Operate') {
+                const { operateType, req } = decodeOperate(body);
+                const actId = String(req.activity_id);
+                if (operateType === 7 && actId === '2026121701') {
+                    dailyQueried = true;
+                    return {
+                        body: types.ActivityOperateReply.encode({
+                            activity_id: 2026121701,
+                            operate_type: 7,
+                            data: { ...dailyActivity(), qingmei_daily_seed: { claimed: true, grant: { grant_id: 5, item: { item_id: 20017, count: 24 } } } },
+                        }).finish(),
+                    };
+                }
+                if (operateType === 7 && actId === '2026121702') {
+                    return {
+                        body: types.ActivityOperateReply.encode({
+                            activity_id: 2026121702,
+                            operate_type: 7,
+                            data: { ...brewActivity(), qingmei_brew: { ...manualBrew } },
+                        }).finish(),
+                    };
+                }
+                if (operateType === 14) {
+                    manualBrew = { ...emptyBrew(), base_gold: 1000, current_round: 0, max_rounds: 3 };
+                    return {
+                        body: types.ActivityOperateReply.encode({
+                            activity_id: 2026121702,
+                            operate_type: 14,
+                            data: { ...brewActivity(), qingmei_brew: { ...manualBrew } },
+                            qingmei_brew_started: { base_gold: 1000 },
+                        }).finish(),
+                    };
+                }
+                if (operateType === 15) {
+                    const round = manualBrew.current_round + 1;
+                    manualBrew = { ...manualBrew, current_round: round, quote_prices: [...manualBrew.quote_prices, 12000], quote_totals: [...manualBrew.quote_totals, 1200 * round], finished: round >= 3 };
+                    return {
+                        body: types.ActivityOperateReply.encode({
+                            activity_id: 2026121702,
+                            operate_type: 15,
+                            data: { ...brewActivity(), qingmei_brew: { ...manualBrew } },
+                            qingmei_quote: { round, unit_price: 12000, total_gold: 1200 * round, doubled: round === 2 },
+                        }).finish(),
+                    };
+                }
+                if (operateType === 16) {
+                    const mode = Number(req.params.settlement_mode);
+                    const amount = mode === 2 ? 5400 : 3600;
+                    manualBrew = emptyBrew();
+                    return {
+                        body: types.ActivityOperateReply.encode({
+                            activity_id: 2026121702,
+                            operate_type: 16,
+                            data: { ...brewActivity(), qingmei_brew: { ...manualBrew } },
+                            qingmei_settlement: { settlement_mode: mode, total_gold: amount, reward: { id: 1005, count: amount } },
+                        }).finish(),
+                    };
+                }
+            }
+            throw new Error(`unexpected ${service}.${method}`);
+        },
+        getBag: async () => ({ item_bag: { items: BAG } }),
+        getBagItems: reply => (reply && reply.item_bag && reply.item_bag.items) || [],
+        getMutantEffectsByIds: () => [],
+        getActivityWindows: async () => [],
+        getSystemDateKey: () => '2026-12-19',
+        reportActivityShare: async () => {},
+        int64String: v => String(v ?? '0'),
+        int64Number: v => Number(v ?? 0),
+        bytesToText: v => (v ? Buffer.from(v).toString('utf8') : ''),
+        itemDto: item => ({ id: String(item?.id ?? item?.item_id ?? '0'), name: '黑布林', count: String(item?.count ?? '0'), image: '' }),
+        textContent: () => ({ title: '', paragraphs: [] }),
+        businessError: (code, msg) => Object.assign(new Error(msg), { code }),
+        positiveDecimal: v => String(v),
+        activityWindowIsActive: () => true,
+        serializeMutation: fn => fn(),
+        getActivityCenterSnapshot: async () => ({}),
+    });
+
+    // 1) List 未返回 claimed 时，会主动查询 dailyId(2026121701) 并得到 claimed: true
+    const dto1 = await svc.getCurrentQingMeiActivity();
+    assert.equal(dailyQueried, true);
+    assert.equal(dto1.dailySeed.claimed, true);
+    assert.equal(dto1.actions.claimSeed.enabled, false);
+
+    // 2) 手动开始 -> 3 轮升级 -> 分享出售（验证修复 ../share 路径后按 mode=2 分享 1.5 倍出售）
+    await svc.startQingMeiBrew([{ uid: '52284', count: 4 }]);
+    await svc.continueQingMeiBrew();
+    await svc.continueQingMeiBrew();
+    await svc.continueQingMeiBrew();
+    const settled = await svc.settleQingMeiBrew();
+    assert.equal(settled.settlement.mode, 2);
+    assert.equal(settled.settlement.totalGold, '5400');
+
+    const dto2 = await svc.getCurrentQingMeiActivity();
+    assert.equal(dto2.history.length, 1);
+    assert.equal(dto2.history[0].source, 'manual');
+    assert.equal(dto2.history[0].status, 'settled');
+    assert.equal(dto2.history[0].ingredientCount, 4);
+    assert.equal(dto2.history[0].rounds.length, 3);
+    assert.equal(dto2.history[0].rounds[1].doubled, true);
+    assert.equal(dto2.history[0].shared, true);
+    assert.equal(dto2.history[0].rewardAmount, 5400);
+});

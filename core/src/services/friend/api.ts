@@ -126,12 +126,39 @@ export async function delFriend(gid: number): Promise<any> {
     return types.DelFriendReply.decode(replyBody);
 }
 
-export async function enterFriendFarm(friendGid: number, priority: 'low' | 'normal' = 'normal', reason: number = 2): Promise<any> {
-    const body: Uint8Array = types.VisitEnterRequest.encode(types.VisitEnterRequest.create({
+export interface EnterFriendFarmShareOptions {
+    /** EnterReason；缺省为 ENTER_REASON_FRIEND(2)。点击分享卡片加好友抓包为 5 */
+    reason?: number;
+    hostType?: number;
+    /** 分享链接里的 share_key；只在请求里使用，不记录日志 */
+    shareKey?: string;
+}
+
+/**
+ * 进入好友农场。
+ * 第二个参数保持原有的请求优先级（'low' | 'normal'），第三个参数保持原有的 reason，已有调用完全不受影响。
+ * 也可以把第二个参数传成 { reason?, hostType?, shareKey? }：带 shareKey 时按分享卡片进入，
+ * 请求里额外带 host_type（缺省 0）与 share_key。
+ */
+export async function enterFriendFarm(
+    friendGid: number,
+    priority: 'low' | 'normal' | EnterFriendFarmShareOptions = 'normal',
+    reason: number = 2,
+): Promise<any> {
+    const shareOpts: EnterFriendFarmShareOptions | null = priority && typeof priority === 'object' ? priority : null;
+    const requestPriority: 'low' | 'normal' = priority === 'low' ? 'low' : 'normal';
+    const enterReason = shareOpts && shareOpts.reason !== undefined ? Number(shareOpts.reason) : reason;
+    const req: Record<string, unknown> = {
         host_gid: toLong(friendGid),
-        reason,  // 常规巡查 2；放兔子抓包为 5
-    })).finish();
-    const { body: replyBody } = await sendMsgAsync('gamepb.visitpb.VisitService', 'Enter', body, { priority });
+        reason: enterReason,  // 常规巡查 2；放兔子抓包为 5；分享卡片加好友抓包为 5
+    };
+    const shareKey = shareOpts ? String(shareOpts.shareKey || '').trim() : '';
+    if (shareOpts && (shareKey || shareOpts.hostType !== undefined)) {
+        req.host_type = shareOpts.hostType ?? 0;
+        if (shareKey) req.share_key = shareKey;
+    }
+    const body: Uint8Array = types.VisitEnterRequest.encode(types.VisitEnterRequest.create(req)).finish();
+    const { body: replyBody } = await sendMsgAsync('gamepb.visitpb.VisitService', 'Enter', body, { priority: requestPriority });
     const reply: any = types.VisitEnterReply.decode(replyBody);
     // Enter 回包是护主犬信息的唯一来源；所有进好友农场的调用都在这里顺手写缓存，不额外花 RPC。
     recordFriendDogFromEnterReply(friendGid, reply);

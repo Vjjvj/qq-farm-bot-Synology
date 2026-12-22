@@ -51,7 +51,7 @@ const {
 const fnosTimetable = require('../fnos-timetable');
 const { buildFriendVisitPlan } = require('./visit-plan');
 // 2026.10.21.3 大小号协作：不偷大号、只给大号放捣乱
-const { getAltCoopSettings, adjustVisitPlanForAltCoop, getVisitOptionsForAltCoop } = require('./fnos-alt-coop');
+const { getAltCoopSettings, adjustVisitPlanForAltCoop, getVisitOptionsForAltCoop, noteMasterBadVisited } = require('./fnos-alt-coop');
 const { getFriendDogState, flushFriendPetCacheNow } = require('./pet-cache');
 
 // 延迟引用 pet-sync，它反向依赖本模块的 isFriendCheckRunning
@@ -316,7 +316,9 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const altCoop: any = getAltCoopSettings();
     const altCoopBad: boolean = !!(altCoop && altCoop.badOnly) && !onlyHelp && !onlySteal;
     const rabbitActive: boolean = rabbitEnabled && !onlyHelp && !onlySteal && !onlyBad;
-    const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled || altCoopBad || rabbitActive;
+    const goldenBugEnabled: boolean = !!isAutomationOn('friend_golden_bug');
+    const goldenBugActive: boolean = goldenBugEnabled && !onlyHelp && !onlySteal && !onlyBad;
+    const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled || altCoopBad || rabbitActive || goldenBugActive;
     if (isCheckingFriends || !state.gid || !hasAnyFriendOp) return false;
     if (inFriendQuietHours()) return false;
 
@@ -456,6 +458,19 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             log: (msg: string) => log('小号', msg, { module: 'friend', event: '大小号协作' }),
         });
 
+        if (goldenBugActive && !timetableMode && !probeRound) {
+            try {
+                const goldenBug = require('../friend-golden-bug');
+                if (await goldenBug.canStartGoldenBugRound()) {
+                    goldenBug.appendGoldenBugOnlyVisits(plan, friends, {
+                        myGid: state.gid,
+                        blacklist,
+                        accountId,
+                    });
+                }
+            } catch { /* 库存读取失败时仍可在已安排的访问里顺手放黄金虫 */ }
+        }
+
         if (rabbitActive) {
             try {
                 const rabbit = require('../friend-rabbit');
@@ -477,7 +492,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         try { require('../fnos-quiet-priority').recordFriendRound(plan.visits.length - probeCount); } catch { /* ignore */ }
         }
 
-        const totalActions: any = { steal: 0, farming: 0, putBug: 0, putWeed: 0, rabbit: 0 };
+        const totalActions: any = { steal: 0, farming: 0, putBug: 0, putWeed: 0, rabbit: 0, goldenBug: 0 };
 
         if (plan.skippedExpLimit > 0) {
             log('好友', `经验已达上限，本轮跳过 ${plan.skippedExpLimit} 位非护主犬好友（未进农场，其中 ${plan.skippedUnknownDog} 位宠物待同步）`, {
@@ -491,7 +506,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
 
         if (plan.visits.length === 0) return false;
 
-        if (!timetableMode && !probeRound) log('好友', `开始好友巡查，本轮 ${plan.visits.length} 位（可偷 ${plan.stealCount - probeCount} / 需帮 ${plan.helpCount} / 纯捣乱 ${plan.badOnlyCount}${plan.rabbitOnlyCount ? ` / 放兔子 ${plan.rabbitOnlyCount}` : ''}${probeCount ? ` / 探成熟时间 ${probeCount}` : ''}）`, {
+        if (!timetableMode && !probeRound) log('好友', `开始好友巡查，本轮 ${plan.visits.length} 位（可偷 ${plan.stealCount - probeCount} / 需帮 ${plan.helpCount} / 纯捣乱 ${plan.badOnlyCount}${plan.rabbitOnlyCount ? ` / 放兔子 ${plan.rabbitOnlyCount}` : ''}${plan.goldenBugOnlyCount ? ` / 放黄金虫 ${plan.goldenBugOnlyCount}` : ''}${probeCount ? ` / 探成熟时间 ${probeCount}` : ''}）`, {
             module: 'friend',
             event: '开始好友巡查',
             count: plan.visits.length,
@@ -530,8 +545,10 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
                 }
             } else if (target.wantRabbit && !target.wantSteal && !target.wantHelp && !target.wantBad) {
                 try {
-                    if (require('../friend-rabbit').isDailyLimitReached()) {
-                        log('好友', '今日社交道具使用次数已用完，停止放兔子', { module: 'friend', event: '放兔子次数用完' });
+                    const rabbitDone = !rabbitEnabled || require('../friend-rabbit').isDailyLimitReached();
+                    const goldenBugDone = !goldenBugEnabled || require('../friend-golden-bug').isDailyLimitReached();
+                    if (rabbitDone && goldenBugDone) {
+                        log('好友', '今日社交道具使用次数已用完，停止放兔子/黄金虫', { module: 'friend', event: '放兔子次数用完' });
                         break;
                     }
                 } catch { /* ignore */ }
@@ -556,16 +573,22 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
                         accountId,
                         myGid: state.gid,
                     });
-                    if (!allowSteal && !allowHelp && !allowBad && !allowRabbit) return;
+                    const allowGoldenBug = goldenBugEnabled && require('../friend-golden-bug').canAutoPlaceGoldenBugOnFriend(target.gid, {
+                        accountId,
+                        myGid: state.gid,
+                    });
+                    if (!allowSteal && !allowHelp && !allowBad && !allowRabbit && !allowGoldenBug) return;
                     if (allowSteal && !target.fnosProbe) attemptedStealVisit = true;
                     await visitFriend(target, totalActions, state.gid, state.accountId, {
                         allowSteal,
                         allowHelp,
                         allowBad,
                         allowRabbit,
+                        allowGoldenBug,
                         ignoreExpLimit,
                         ...altVisitOpts, // 大小号协作
                     });
+                    if (altVisitOpts.forceBad) noteMasterBadVisited(altCoop, target.gid);
                 }, { detached: true });
             } catch (e: any) {
                 if (isGatewayYieldError(e) || String(e.message).includes('stage=pending')) throw e;
@@ -612,6 +635,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
         if (totalActions.putBug > 0) summary.push(`放虫${totalActions.putBug}`);
         if (totalActions.putWeed > 0) summary.push(`放草${totalActions.putWeed}`);
         if (totalActions.rabbit > 0) summary.push(`放兔子${totalActions.rabbit}`);
+        if (totalActions.goldenBug > 0) summary.push(`放黄金虫${totalActions.goldenBug}`);
 
         const totalVisited: number = plan.visits.length;
         if (summary.length > 0) {

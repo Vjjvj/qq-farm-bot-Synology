@@ -31,6 +31,21 @@ const quotes = computed(() => (props.activity?.quoteTotals || []).map((total, in
   unitPrice: props.activity?.quotePrices[index] || '0',
   total,
 })))
+const historyList = computed(() => props.activity?.history || [])
+
+function formatHistoryTime(ms: number | null) {
+  if (!ms || !Number.isFinite(ms))
+    return '--'
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function formatRate(unitPrice: number) {
+  if (!unitPrice || unitPrice <= 0)
+    return ''
+  return `${(unitPrice / 10000).toFixed(2)}x`
+}
 
 function mutantTypeLabel(item: { mutantTypeNames?: string[], mutantTypes?: string[] }) {
   if (item.mutantTypeNames?.length)
@@ -171,6 +186,54 @@ function itemCount(uid: string) {
           果实已投入，点击继续酿造生成首轮报价。
         </p>
       </template>
+    </section>
+
+    <section v-if="activity" class="qingmei-panel history-panel" data-testid="qingmei-history">
+      <div class="section-heading">
+        <div>
+          <span>历史追踪</span>
+          <strong>酿造与出售记录</strong>
+        </div>
+        <span class="history-count">共 {{ historyList.length }} 条</span>
+      </div>
+      <div v-if="historyList.length === 0" class="history-empty">
+        暂无酿造或出售记录
+      </div>
+      <div v-else class="history-list">
+        <article v-for="item in historyList" :key="item.id" class="history-item">
+          <div class="history-item-head">
+            <div class="history-badges">
+              <span class="history-tag" :class="item.source === 'auto' ? 'tag-auto' : 'tag-manual'">
+                {{ item.source === 'auto' ? '自动' : '手动' }}
+              </span>
+              <span class="history-tag" :class="item.status === 'settled' ? 'tag-settled' : 'tag-brewing'">
+                {{ item.status === 'settled' ? '已出售' : '酿造中' }}
+              </span>
+              <span v-if="item.status === 'settled'" class="history-tag" :class="item.shared ? 'tag-shared' : 'tag-normal'">
+                {{ item.shared ? '分享 1.5 倍' : '普通出售' }}
+              </span>
+            </div>
+            <time class="history-time">{{ formatHistoryTime(item.settledAt || item.startedAt) }}</time>
+          </div>
+          <div class="history-item-body">
+            <span>
+              投入 {{ item.ingredientName || '黑布林' }} ×{{ item.ingredientCount || '?' }}
+              <template v-if="item.baseGold > 0"> · 底价 {{ item.baseGold.toLocaleString() }}</template>
+            </span>
+            <strong v-if="item.status === 'settled'" class="history-reward">
+              获得 {{ item.rewardName || '金豆豆' }} ×{{ item.rewardAmount.toLocaleString() }}
+            </strong>
+          </div>
+          <div v-if="item.rounds.length > 0" class="history-rounds">
+            <span v-for="r in item.rounds" :key="r.round" class="history-round-chip" :class="{ doubled: r.doubled }">
+              第 {{ r.round }} 轮
+              <template v-if="formatRate(r.unitPrice)"> {{ formatRate(r.unitPrice) }}</template>
+              <template v-if="r.doubled"> 暴击</template>
+              <template v-if="r.totalGold > 0"> → {{ r.totalGold.toLocaleString() }}</template>
+            </span>
+          </div>
+        </article>
+      </div>
     </section>
 
     <section v-if="activity?.rules.paragraphs.length" class="qingmei-rules">
@@ -524,5 +587,110 @@ function itemCount(uid: string) {
   .qingmei-hero h1 {
     font-size: 26px;
   }
+}
+.history-count {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: #5c7b6c;
+  background: rgba(46, 138, 102, 0.08);
+  font-size: 11px;
+  font-weight: var(--fw-700);
+}
+.history-empty {
+  padding: 14px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #718276;
+  font-size: 12px;
+  text-align: center;
+}
+.history-list {
+  display: grid;
+  gap: 8px;
+}
+.history-item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid rgba(49, 82, 70, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.78);
+}
+.history-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.history-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.history-tag {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: var(--fw-700);
+}
+.tag-auto {
+  color: #21664c;
+  background: rgba(46, 138, 102, 0.14);
+}
+.tag-manual {
+  color: #3a558c;
+  background: rgba(66, 108, 196, 0.13);
+}
+.tag-settled {
+  color: #5c7b6c;
+  background: rgba(92, 123, 108, 0.12);
+}
+.tag-brewing {
+  color: #9b5d1f;
+  background: rgba(217, 138, 43, 0.16);
+}
+.tag-shared {
+  color: #8d5514;
+  background: #fff2cf;
+}
+.tag-normal {
+  color: #5e6d66;
+  background: rgba(94, 109, 102, 0.12);
+}
+.history-time {
+  color: #718276;
+  font-size: 11px;
+}
+.history-item-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #344e44;
+}
+.history-reward {
+  color: #21664c;
+  font-size: 13px;
+}
+.history-rounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.history-round-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(49, 82, 70, 0.07);
+  color: #466157;
+  font-size: 11px;
+}
+.history-round-chip.doubled {
+  background: rgba(217, 138, 43, 0.16);
+  color: #8d5514;
+  font-weight: var(--fw-700);
 }
 </style>

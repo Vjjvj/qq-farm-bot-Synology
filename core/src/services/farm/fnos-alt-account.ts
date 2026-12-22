@@ -315,8 +315,11 @@ function decideAltHarvest(params: {
 // ============ 运行时挂钩（worker 内使用） ============
 
 const RECORDS_CACHE_MS = 60 * 1000;
+const RECORDS_ERROR_RETRY_MS = 15 * 1000;
 const WAIT_LOG_INTERVAL_MS = 10 * 60 * 1000;
 let recordsCache: { at: number; records: AltHarvestRecord[] } | null = null;
+let lastRecordErrorAt = 0;
+let lastRecordErrorMsg = '';
 let lastWaitLogKey = '';
 let lastWaitLogAt = 0;
 let lastNotConfiguredLogAt = 0;
@@ -325,6 +328,8 @@ const firstSeenByLand = new Map<number, { plantId: number; sec: number }>();
 
 function resetFnosAltAccountRuntime(): void {
     recordsCache = null;
+    lastRecordErrorAt = 0;
+    lastRecordErrorMsg = '';
     firstSeenByLand.clear();
     lastWaitLogKey = '';
     lastWaitLogAt = 0;
@@ -334,8 +339,11 @@ function resetFnosAltAccountRuntime(): void {
 async function loadMasterStealRecords(): Promise<{ records: AltHarvestRecord[]; error: string }> {
     const now = Date.now();
     if (recordsCache && now - recordsCache.at < RECORDS_CACHE_MS) return { records: recordsCache.records, error: '' };
+    if (lastRecordErrorAt > 0 && now - lastRecordErrorAt < RECORDS_ERROR_RETRY_MS) {
+        return { records: recordsCache ? recordsCache.records : [], error: lastRecordErrorMsg };
+    }
     try {
-        const list = await require('../interact').getInteractRecords('low');
+        const list = await require('../interact').getInteractRecords('normal');
         const records: AltHarvestRecord[] = (Array.isArray(list) ? list : []).map((r: any) => ({
             actionType: toNumber(r && r.actionType),
             visitorGid: toNumber(r && r.visitorGid),
@@ -344,9 +352,13 @@ async function loadMasterStealRecords(): Promise<{ records: AltHarvestRecord[]; 
             cropId: toNumber(r && r.cropId),
         }));
         recordsCache = { at: now, records };
+        lastRecordErrorAt = 0;
+        lastRecordErrorMsg = '';
         return { records, error: '' };
     } catch (e: any) {
-        return { records: recordsCache ? recordsCache.records : [], error: String(e && e.message ? e.message : e) };
+        lastRecordErrorAt = now;
+        lastRecordErrorMsg = String(e && e.message ? e.message : e);
+        return { records: recordsCache ? recordsCache.records : [], error: lastRecordErrorMsg };
     }
 }
 

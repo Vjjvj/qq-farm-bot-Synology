@@ -409,18 +409,25 @@ function startFnosIllustratedAuto(scheduler: any, runExclusive: (name: string, f
     for (const k of Object.keys(lastLog)) delete lastLog[k];
     pendingCache = null;
     claimNextAt = 0;
-    const fnosMiscWait = () => { try { return require('./fnos-timetable').miscShouldWait(); } catch { return false; } }; // 2026-11-17 图鉴是杂项：收获 / 偷菜 / 帮忙即将到点时本次跳过
-    const tick = () => (require('./fnos-quiet-priority').isFnosIdleActive() || fnosMiscWait() ? Promise.resolve(null) /* 空闲时只保留心跳：本次跳过 */ : runExclusive('fnos_illustrated_auto', () => {
-        const cfg = readConfig();
-        if (!cfg.autoClaimRewards && !cfg.autoComplete) return Promise.resolve(null);
-        return runIllustratedAutoTick({ claim: cfg.autoClaimRewards ? takeClaimTurn() : false });
-    })).catch((e: any) => {
+    const fnosMiscWait = () => { try { return !!require('./fnos-timetable').miscShouldWait(); } catch { return false; } };
+    const tick = () => {
+        if (require('./fnos-quiet-priority').isFnosIdleActive()) return Promise.resolve(null);
+        if (fnosMiscWait()) {
+            scheduler.setTimeoutTask('fnos_illustrated_auto_misc_retry', 30_000, tick);
+            return Promise.resolve(null);
+        }
+        return runExclusive('fnos_illustrated_auto', () => {
+            const cfg = readConfig();
+            if (!cfg.autoClaimRewards && !cfg.autoComplete) return Promise.resolve(null);
+            return runIllustratedAutoTick({ claim: cfg.autoClaimRewards ? takeClaimTurn() : false });
+        }).catch((e: any) => {
         if (Date.now() - lastTickErrorLogAt > 30 * 60 * 1000) {
             lastTickErrorLogAt = Date.now();
             try { require('../utils/utils').logWarn('图鉴', `图鉴自动检查出错：${e && e.message ? e.message : e}`, { module: 'farm', event: '图鉴自动', result: 'error' }); } catch { /* ignore */ }
         }
-        return null;
-    });
+            return null;
+        });
+    };
     activeScheduler = scheduler;
     activeTick = tick;
     scheduler.setTimeoutTask('fnos_illustrated_auto_first', FIRST_TICK_DELAY_MS, tick);

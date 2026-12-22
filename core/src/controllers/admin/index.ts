@@ -78,7 +78,8 @@ function startAdminServer(dataProvider: any): void {
         return res.status(403).type('text/plain; charset=utf-8').send(message);
     });
 
-    app.use(express.json());
+    // 手动加好友可直接导入多群导出的 .txt（预览最多 5000 行），放宽 JSON 体积上限
+    app.use(express.json({ limit: '8mb' }));
 
     ctx.app = app;
 

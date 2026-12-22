@@ -18,6 +18,23 @@ const {
     buildKnownFriendGidSettings,
 } = require('./middleware');
 
+/** 「忽略已申请过的好友」：缺省为 true；只有明确的 false / 'false' / 0 / '0' 才关闭。 */
+/** 手动加好友申请前过滤参数（可选，默认关闭）；只透传出现的字段，由工作进程规范化。 */
+function pickManualAddFilter(body: any): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const key of ['filterMinLevelEnabled', 'minLevel', 'filterMaxStealRatioEnabled', 'maxStealRatioPercent']) {
+        if (body && typeof body === 'object' && body[key] !== undefined) out[key] = body[key];
+    }
+    return out;
+}
+
+function parseIgnoreApplied(value: unknown): boolean {
+    if (value === undefined || value === null || value === '') return true;
+    if (value === false || value === 0) return false;
+    const t = String(value).trim().toLowerCase();
+    return !(t === 'false' || t === '0' || t === 'off' || t === 'no');
+}
+
 function mountFriendRoutes(app: Application, ctx: AdminContext): void {
 
     // API: 好友列表
@@ -147,6 +164,140 @@ function mountFriendRoutes(app: Application, ctx: AdminContext): void {
                 });
             }
             res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 在线手动加好友（已登录账号直接触发，无需重新登录）
+    // body: { text?: string, lines?: string[], mode?: 'auto' | 'share_link' | 'gid' }
+    app.post('/api/friends/manual-add', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const text = typeof body.text === 'string' ? body.text : '';
+        const lines = Array.isArray(body.lines) ? body.lines.map((v: unknown) => String(v ?? '')) : undefined;
+        if (!text.trim() && !(lines && lines.some((l: string) => l.trim()))) {
+            return res.status(400).json({ ok: false, error: '请输入至少一行 GID 或分享链接' });
+        }
+        const mode = typeof body.mode === 'string' ? body.mode : 'auto';
+
+        try {
+            const data = await ctx.provider.manualAddFriends(id, { text, ...(lines ? { lines } : {}), mode, ignoreApplied: parseIgnoreApplied(body.ignoreApplied), ...pickManualAddFilter(body) });
+            if (data && data.error && (!Array.isArray(data.results) || data.results.length === 0)) {
+                return res.status(400).json({ ok: false, error: data.error, data });
+            }
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 手动加好友导入预览（解析、去重、过滤当前账号已有好友，不发送申请）
+    // body: { text?: string, lines?: string[], mode?: 'auto' | 'share_link' | 'gid' }，最多 5000 行
+    app.post('/api/friends/manual-add/preview', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const text = typeof body.text === 'string' ? body.text : '';
+        const lines = Array.isArray(body.lines) ? body.lines.map((v: unknown) => String(v ?? '')) : undefined;
+        if (!text.trim() && !(lines && lines.some((l: string) => l.trim()))) {
+            return res.status(400).json({ ok: false, error: '请输入或导入至少一行 GID 或分享链接' });
+        }
+        const mode = typeof body.mode === 'string' ? body.mode : 'auto';
+
+        try {
+            const data = await ctx.provider.previewManualAddFriends(id, { text, ...(lines ? { lines } : {}), mode, ignoreApplied: parseIgnoreApplied(body.ignoreApplied), ...pickManualAddFilter(body) });
+            if (data && data.ok === false) {
+                return res.status(400).json({ ok: false, error: data.error || '预览失败', data });
+            }
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 启动后台异步加好友任务（解析、去重、过滤已有好友后立即返回，后台逐条发送）
+    // body: { text?: string, lines?: string[], mode?: 'auto' | 'share_link' | 'gid' }，最多 5000 行
+    app.post('/api/friends/manual-add/start', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const text = typeof body.text === 'string' ? body.text : '';
+        const lines = Array.isArray(body.lines) ? body.lines.map((v: unknown) => String(v ?? '')) : undefined;
+        if (!text.trim() && !(lines && lines.some((l: string) => l.trim()))) {
+            return res.status(400).json({ ok: false, error: '请输入或导入至少一行 GID 或分享链接' });
+        }
+        const mode = typeof body.mode === 'string' ? body.mode : 'auto';
+
+        try {
+            const data = await ctx.provider.startManualAddFriendsJob(id, { text, ...(lines ? { lines } : {}), mode, ignoreApplied: parseIgnoreApplied(body.ignoreApplied), ...pickManualAddFilter(body) });
+            if (data && data.ok === false) {
+                const status = data.code === 'JOB_RUNNING' ? 409 : 400;
+                return res.status(status).json({ ok: false, error: data.error || '启动后台加好友任务失败', code: data.code, data: data.job });
+            }
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 查询后台异步加好友任务进度与结果
+    app.get('/api/friends/manual-add/status', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.getManualAddFriendsJobStatus(id);
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 停止后台异步加好友任务
+    app.post('/api/friends/manual-add/stop', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.stopManualAddFriendsJob(id);
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 清空本次运行的后台加好友任务日志/结果（任务运行中返回 409）
+    app.post('/api/friends/manual-add/clear-job', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.clearManualAddFriendsJob(id);
+            if (data && data.ok === false) {
+                const status = data.code === 'JOB_RUNNING' ? 409 : 400;
+                return res.status(status).json({ ok: false, error: data.error || '清空任务日志失败', code: data.code });
+            }
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            if (e && e.code === 'JOB_RUNNING') {
+                return res.status(409).json({ ok: false, error: e.message, code: 'JOB_RUNNING' });
+            }
+            handleApiError(res, e);
+        }
+    });
+
+    // API: 清空当前账号「已申请过」的 GID 记录（用于「忽略已申请过的好友」过滤）
+    app.post('/api/friends/manual-add/clear-applied', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.clearManualAddAppliedHistory(id);
+            if (data && data.ok === false) {
+                return res.status(400).json({ ok: false, error: data.error || '清空已申请记录失败', data });
+            }
+            res.json({ ok: true, data: { clearedCount: Number(data?.clearedCount) || 0, appliedRecordCount: 0 } });
         } catch (e: any) {
             handleApiError(res, e);
         }

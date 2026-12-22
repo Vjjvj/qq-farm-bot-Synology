@@ -16,6 +16,7 @@ import CareerHarvestSteal from '@/components/CareerHarvestSteal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 // 好友土地详情与自己农场共用 6×4 方块（FarmLandCard + FnosLandGrid）
 import LandCard from '@/components/FarmLandCard.vue'
+import ManualFriendAdd from '@/components/ManualFriendAdd.vue' // 在线手动加好友
 import FnosLandGrid from '@/components/fnos/FnosLandGrid.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -969,6 +970,7 @@ async function handleBatchAddKnownFriendGids() {
 
     <template v-else>
       <div v-if="activeTab === 'friends'" class="space-y-4">
+        <ManualFriendAdd />
         <form v-if="currentAccountId && isQqAccount" class="mb-4 border farm-card border-amber-200 rounded-2xl bg-white p-4 shadow-md dark:border-amber-700/50 dark:bg-gray-800" @submit.prevent="handleSaveKnownFriendSettings">
           <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>

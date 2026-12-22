@@ -337,3 +337,12 @@ test('isAltHoldActive：只有「小号 + 已选大号 + 先留给大号偷」�
     altConfig = { enabled: false, masterGid: MASTER, masterName: '大号', timeoutMinutes: 10 };
     assert.equal(isAltHoldActive(), false);
 });
+
+
+test('[Fix 3] 小号查访客记录使用 normal 优先级而非 low', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const src = fs.readFileSync(path.join(__dirname, '../src/services/farm/fnos-alt-account.ts'), 'utf8');
+    assert.match(src, /getInteractRecords\('normal'\)/);
+    assert.doesNotMatch(src, /getInteractRecords\('low'\)/);
+});

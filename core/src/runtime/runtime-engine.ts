@@ -29,7 +29,7 @@ interface RuntimeEngineOptions {
 function createRuntimeEngine(options: RuntimeEngineOptions = {}) {
     const processRef = options.processRef || process;
     // Detect if running from source (tsx) or compiled (node)
-    const isRunningFromSource = __dirname.includes(`${path.sep}src${path.sep}`);
+    const isRunningFromSource = __filename.endsWith('.ts');
     const fileExt = isRunningFromSource ? '.ts' : '.js';
     const mainEntryPath = options.mainEntryPath || path.join(__dirname, `../../client${fileExt}`);
     const workerScriptPath = options.workerScriptPath || getWorkerScriptPath(path.join(__dirname, `../core/worker${fileExt}`));

@@ -65,17 +65,17 @@ const BEIJING_0000 = Date.parse('2026-11-18T00:00:00.000+08:00');
 test('牧场每日汇总：偷取次数、好友、物品；其他动作计数；跳过 / 失败不算成功', () => {
     const dir = tmpDir();
     const s = storeMod.createFnosLogStore({ dir, flushMs: 0, ranchCap: 2, now: () => BEIJING_NOON });
-    s.record(ranch('1', '.岁月如歌：获得 鸭蛋 ×3', 'ranch_steal', 'ok', BEIJING_NOON));
-    s.record(ranch('1', '琳琳：获得 鹅蛋 ×8、巨大鹅蛋 ×1', 'ranch_steal', 'ok', BEIJING_NOON + 1));
-    s.record(ranch('1', '琳琳：获得 鹅蛋 ×2', 'ranch_steal', 'ok', BEIJING_NOON + 2));
+    s.record(ranch('1', '.测试好友甲：获得 鸭蛋 ×3', 'ranch_steal', 'ok', BEIJING_NOON));
+    s.record(ranch('1', '测试好友乙：获得 鹅蛋 ×8、巨大鹅蛋 ×1', 'ranch_steal', 'ok', BEIJING_NOON + 1));
+    s.record(ranch('1', '测试好友乙：获得 鹅蛋 ×2', 'ranch_steal', 'ok', BEIJING_NOON + 2));
     s.record(ranch('1', '收获完成', 'ranch_harvest', 'ok', BEIJING_NOON + 3));
-    s.record(ranch('1', '暂不能拜访 小果', 'ranch_friend', 'skipped', BEIJING_NOON + 4));
+    s.record(ranch('1', '暂不能拜访 测试好友丙', 'ranch_friend', 'skipped', BEIJING_NOON + 4));
     s.record(ranch('1', '购买 暂未执行', 'ranch_buy', 'skipped', BEIJING_NOON + 5));
     s.record(ranch('1', '放蚊子', 'ranch_putMosquito', 'ok', BEIJING_NOON + 6));
     const [today] = s.getRanchSummary('1', 1);
     assert.equal(today.date, '2026-11-18');
     assert.equal(today.steal.times, 3);
-    assert.deepEqual(today.steal.friends, ['.岁月如歌', '琳琳']);
+    assert.deepEqual(today.steal.friends, ['.测试好友甲', '测试好友乙']);
     assert.deepEqual(today.steal.items, { 鸭蛋: 3, 鹅蛋: 10, 巨大鹅蛋: 1 });
     assert.equal(today.harvest, 1);
     assert.equal(today.buy, 0);
@@ -95,7 +95,7 @@ test('data-provider：指定账号走持久化日志，space=farm|ranch|all，�
     const s = storeMod.createFnosLogStore({ dir: tmpDir(), flushMs: 0 });
     storeMod.setFnosLogStoreForTest(s);
     try {
-        s.record(ranch('1', '.岁月如歌：获得 鸭蛋 ×3', 'ranch_steal'));
+        s.record(ranch('1', '.测试好友甲：获得 鸭蛋 ×3', 'ranch_steal'));
         for (let i = 0; i < 20; i++) s.record(farm('1', `农场 ${i}`));
         s.record({ accountId: '1', tag: '好友', msg: '张三: 偷3(白萝卜)', meta: { event: '照顾好友', actions: ['偷3(白萝卜)'] }, ts: Date.now() + (seq++), time: 'x' });
         const provider = createDataProvider({
@@ -179,11 +179,11 @@ test('农场每日汇总：收获/施肥/种植累加；照顾好友解析偷菜
     s.record(farmEvent('1', '已在 3 块地种植', '种植种子', 'ok', BEIJING_NOON + 4, { count: 3 }));
     s.record(farmEvent('1', '种植状态不确定', '种植种子', 'plant_uncertain', BEIJING_NOON + 5, { count: 2 }));
     s.record(farmEvent('1', '已铲除 1 块', '铲除植物', 'ok', BEIJING_NOON + 6, { count: 1 }));
-    s.record(farmEvent('1', '琳琳: 偷3(白萝卜/胡萝卜)/一键务农2块/3项(草1/水2)/放草1', '照顾好友', 'ok', BEIJING_NOON + 7, {
-        friendName: '琳琳', actions: ['偷3(白萝卜/胡萝卜)', '一键务农2块/3项(草1/水2)', '放草1'],
+    s.record(farmEvent('1', '测试好友乙: 偷3(白萝卜/胡萝卜)/一键务农2块/3项(草1/水2)/放草1', '照顾好友', 'ok', BEIJING_NOON + 7, {
+        friendName: '测试好友乙', actions: ['偷3(白萝卜/胡萝卜)', '一键务农2块/3项(草1/水2)', '放草1'],
     }));
-    s.record(farmEvent('1', '小果: 偷2(白萝卜)', '照顾好友', 'ok', BEIJING_NOON + 8, {
-        friendName: '小果', actions: ['偷2(白萝卜)'],
+    s.record(farmEvent('1', '测试好友丙: 偷2(白萝卜)', '照顾好友', 'ok', BEIJING_NOON + 8, {
+        friendName: '测试好友丙', actions: ['偷2(白萝卜)'],
     }));
     s.record(farmEvent('1', '收获失败', '收获作物', 'error', BEIJING_NOON + 9, { count: 4 }));
     const [today] = s.getFarmSummary('1', 1);
@@ -193,7 +193,7 @@ test('农场每日汇总：收获/施肥/种植累加；照顾好友解析偷菜
     assert.equal(today.plant, 3);
     assert.equal(today.shovel, 1);
     assert.equal(today.steal.times, 5);
-    assert.deepEqual(today.steal.friends, ['琳琳', '小果']);
+    assert.deepEqual(today.steal.friends, ['测试好友乙', '测试好友丙']);
     assert.deepEqual(today.steal.items, { 白萝卜: 4, 胡萝卜: 1 });
     assert.equal(today.helpWeed, 1);
     assert.equal(today.helpWater, 2);

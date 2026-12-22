@@ -18,12 +18,15 @@ message TravelUnlockState {
 
 message TravelPetMood {
     int64 pet_id = 1;
+    // 2026-12-20 新 HAR 确认：value 为休息/疲劳结束的 Unix 秒级时间戳（0 或已过期表示未在休息）
     int64 value = 2;
 }
 
 message TravelPetStatus {
     int64 pet_id = 1;
     int64 status = 2; // 0 空闲，1 已放物品准备出发，2 旅行中，3 已返程待结算领奖
+    // 2026-12-21 领奖抓包：返程待领时比熊犬 status = 3；ClaimSettle 后变回 0。
+    // 「休息中」不是 statuses 的枚举值，而是同宠物 moods.value 为未来的秒级时间戳（领奖前后都保持）。
 }
 
 message TravelPets {
@@ -57,6 +60,7 @@ message TravelSettleRewardEntry {
 
 message TravelSettleReward {
     bytes field_3 = 3;
+    // field 5：同行好友标识（2026-12-21 抓包出现，属隐私字段，业务不使用，未定义）
     repeated TravelSettleRewardEntry rewards = 4;
     bytes field_6 = 6;
 }
@@ -94,7 +98,7 @@ message TravelFlag {
 message TravelInfo {
     TravelUnlockState unlock = 1;
     TravelPets pets = 2;
-    int64 busy = 3;
+    int64 busy = 3; // 旅行序号/计数（1、2、3…，空闲时不出现）
     TravelPlacedItems placed = 4;
     TravelSettleReward settle = 5;
     TravelPendingSlot pending = 6;
@@ -163,11 +167,41 @@ message PlaceItemReply {
     TravelInfo info = 1;
 }
 
+message TravelMapCity {
+    int64 city_id = 1;
+    int64 unlocked_at = 2;
+    int64 visit_count = 3;
+    int32 is_new = 4;                             // 2026-12-21 抓包：新解锁城市为 1
+    repeated int64 card_ids = 5 [packed = true];  // 2026-12-21 抓包：该城市已收集的纪念卡 ID（packed varint）
+}
 message GetMapRequest {}
-message GetMapReply {}
+message GetMapReply {
+    repeated TravelMapCity cities = 1;
+}
 
+// 好友资料（与好友列表同构，只取需要的字段；其余字段按未知字段跳过）
+message TravelInviteFriend {
+    int64 gid = 1;
+    string open_id = 2;
+    string name = 3;
+    string avatar = 4;
+}
+// 2026-12-19 / 2026-12-20 真实抓包：条目 field 1 是嵌套的好友资料 message，不是 gid 标量。
+// 旧定义把 field 1 写成 int64，解码时把长度字节当 varint 读，错位后在 offset 15 撞上昵称/openid 字符，
+// 报 invalid wire type 7 at offset 15。
+message TravelSentInviteEntry {
+    TravelInviteFriend friend = 1;
+    int64 invited = 2;    // 1 = 本次旅行已向该好友发出邀请
+    int64 field_3 = 3;    // 好友旅行出发时间（status = 3 时出现）
+    int64 field_4 = 4;    // 好友旅行返程时间（status = 3 时出现）
+    int64 status = 5;     // 1 = 可邀请；3 / 5 / 6 = 不可邀请（如好友正在旅行等）
+}
 message ListSentInvitesRequest {}
-message ListSentInvitesReply {}
+message ListSentInvitesReply {
+    repeated TravelSentInviteEntry entries = 1;
+    int64 field_2 = 2;    // 抓包恒为 1
+    int64 total = 3;      // 好友总数
+}
 
 message ListReceivedInvitesRequest {}
 message ListReceivedInvitesReply {}
@@ -179,4 +213,52 @@ message SendInviteReply {
     int64 field_1 = 1;
     int64 field_2 = 2;
     string travel_id = 3;
+}
+
+// ===== 2026-12-21 抓包：旅行商店购买 =====
+message BuyGoodsRequest {
+    int64 goods_id = 1;
+    int64 count = 2;
+}
+message BuyGoodsItemStack {
+    int64 item_id = 1;
+    int64 count = 2;
+    int64 field_3 = 3;
+}
+message BuyGoodsReply {
+    TravelInfo info = 1;          // 购买后的最新旅行信息（背包已含新买的食物）
+    BuyGoodsItemStack bought = 2; // 买到的物品，如 {8010011, 1}
+    TravelItemStack cost = 3;     // 花费，如 {1001 金币, 10000}
+}
+
+// ===== 2026-12-21 抓包：旅行日记 =====
+message GetDiariesRequest {
+    int64 page = 1; // 抓包为 0
+}
+message TravelDiaryRewardDetail {
+    TravelItemStack item = 1;
+    int32 flag = 2;
+}
+message TravelDiaryReward {
+    int32 type = 1; // 5 探险经验、1 物品、2 纪念卡、6 玩具、7 金豆豆
+    TravelDiaryRewardDetail detail = 2;
+}
+message TravelDiary {
+    int64 id = 1;            // 日记序号
+    int64 timestamp = 2;     // Unix 秒
+    string content = 3;      // 正文（含 <b>、<color=...> 等 Unity 富文本标签）
+    string area_name = 4;    // 出发地区
+    string pet_type_name = 6;
+    repeated TravelDiaryReward rewards = 7;
+    int64 start_city_id = 8;
+    int64 pet_id = 10;
+    repeated int64 template_ids = 11 [packed = true];
+    string date_text = 12;   // 如「2026年12月21日」
+    string weather = 13;
+    string spot_name = 14;   // 到达地点
+    int64 spot_city_id = 16;
+    string companion_name = 18; // 同行好友昵称
+}
+message GetDiariesReply {
+    repeated TravelDiary diaries = 1;
 }

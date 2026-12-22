@@ -13,7 +13,7 @@ process.env.QQ_FARM_DATA_DIR = DATA_DIR;
 process.env.FARM_ACCOUNT_ID = '2';
 
 const dist = rel => require.resolve(path.join('..', 'dist', rel));
-const MASTER = 1280585737;
+const MASTER = 900000106;
 const NOW0 = 1_792_000_000;
 let nowSec = NOW0;
 const harvestCalls = [];

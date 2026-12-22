@@ -122,7 +122,6 @@ function adjustVisitPlanForAltCoop(plan: any, params: {
             }
             if (target) {
                 target.wantBad = true;
-                nextMasterBadAtMs = nowMs + MASTER_BAD_INTERVAL_MS;
             }
         }
     }
@@ -144,10 +143,17 @@ function getVisitOptionsForAltCoop(coop: AltCoopSettings | null, target: any): {
     return { forceBad: !!target.wantBad, helpWaterOnly: true };
 }
 
+/** 实际完成对大号的捣乱拜访后再记录 10 分钟冷却，避免排计划后中途退出/失败导致白白冷却。 */
+function noteMasterBadVisited(coop: AltCoopSettings | null, gid: number, nowMs: number = Date.now()): void {
+    if (!coop || !coop.badOnly || toInt(gid) !== coop.masterGid) return;
+    nextMasterBadAtMs = nowMs + MASTER_BAD_INTERVAL_MS;
+}
+
 module.exports = {
     MASTER_BAD_INTERVAL_MS,
     getAltCoopSettings,
     adjustVisitPlanForAltCoop,
     getVisitOptionsForAltCoop,
+    noteMasterBadVisited,
     resetFnosAltCoopRuntime,
 };

@@ -240,3 +240,54 @@ export function mergeOverviewAssets(farm: OverviewSnapshot | null, ranch: Overvi
   }
   return out
 }
+
+// 2026-12-22 「今日农场 / 今日牧场」经验、资产、库存的每日净增减（服务端按账号持久化当天基准，随 /overview-cache 返回 todayDelta）。
+export interface TodayDeltaItem { key: string, label: string, unit?: 'count' | 'hours', delta: number, imageId?: number }
+export interface TodayDeltaSpace { exp?: TodayDeltaItem[], assets?: TodayDeltaItem[], stock?: TodayDeltaItem[] }
+export interface TodayDeltaView { date?: string, farm?: TodayDeltaSpace | null, ranch?: TodayDeltaSpace | null }
+
+/** 小时类（化肥桶 / 罐头，服务端按秒记）换成小时并保留 1 位小数；四舍五入后为 0 的按 0 处理。 */
+function todayDeltaNumber(item: Pick<TodayDeltaItem, 'delta' | 'unit'>): number {
+  const n = Number(item?.delta)
+  if (!Number.isFinite(n))
+    return 0
+  if (item?.unit === 'hours') {
+    const h = Math.round(n / 360) / 10
+    return h === 0 ? 0 : h
+  }
+  const c = Math.trunc(n)
+  return c === 0 ? 0 : c
+}
+
+/** 增减文字：+100 / -50 / 0；小时类 +1.5h / -0.5h / 0h；千分位按 zh-CN。 */
+export function formatTodayDelta(item: Pick<TodayDeltaItem, 'delta' | 'unit'>): string {
+  const n = todayDeltaNumber(item)
+  const suffix = item?.unit === 'hours' ? 'h' : ''
+  const text = item?.unit === 'hours'
+    ? Math.abs(n).toLocaleString('zh-CN', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+    : Math.abs(n).toLocaleString('zh-CN')
+  if (n > 0)
+    return `+${text}${suffix}`
+  if (n < 0)
+    return `-${text}${suffix}`
+  return `0${suffix}`
+}
+
+/** 颜色：增加 up（绿）、减少 down（红）、不变 zero（灰）。 */
+export function todayDeltaTone(item: Pick<TodayDeltaItem, 'delta' | 'unit'>): 'up' | 'down' | 'zero' {
+  const n = todayDeltaNumber(item)
+  return n > 0 ? 'up' : n < 0 ? 'down' : 'zero'
+}
+
+/** 某一边今天的增减分组：经验与资产一组、库存一组；没有记录的组不返回。 */
+export function todayDeltaGroups(view: TodayDeltaView | null | undefined, space: OverviewSpace): Array<{ key: string, label: string, items: TodayDeltaItem[] }> {
+  const side = view?.[space]
+  if (!side)
+    return []
+  const clean = (list: unknown) => (Array.isArray(list) ? list : []).filter((i: any) => i && typeof i === 'object' && Number.isFinite(Number(i.delta)))
+  const groups = [
+    { key: 'assets', label: '经验与资产', items: [...clean(side.exp), ...clean(side.assets)] },
+    { key: 'stock', label: '库存', items: clean(side.stock) },
+  ]
+  return groups.filter(g => g.items.length > 0)
+}

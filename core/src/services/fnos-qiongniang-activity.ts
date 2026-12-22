@@ -68,6 +68,7 @@ const rt = {
     beginSec: KNOWN_BEGIN_SEC,
     claimedDay: '',
     nextAt: 0,
+    retryUntil: 0,
     lastLog: '',
     stepDelayMs: STEP_DELAY_MS,
 };
@@ -126,13 +127,25 @@ function extraUid(activity: any): string {
     return text.includes(ACTIVITY_UID) ? ACTIVITY_UID : '';
 }
 
+function currentAccountId(): string {
+    return String(process.env.FARM_ACCOUNT_ID || '');
+}
+
 function readSwitches(): { autoClaim: boolean; autoBrew: boolean } {
     try {
-        const accountId = process.env.FARM_ACCOUNT_ID || '';
+        const accountId = currentAccountId();
         const store = require('../models/store');
         const cfg = normalizeFnosQiongniangAuto((store.getConfigSnapshot(accountId) || {}).fnosQiongniangAuto);
         return { autoClaim: cfg.autoClaim, autoBrew: cfg.autoBrew };
     } catch { return { autoClaim: false, autoBrew: false }; }
+}
+
+/** 仓库自动出售果实时调用：琼酿活动期间开启了自动酿造则保留黑布林果实（40017），避免收获/偷菜后被提前卖掉。 */
+function shouldProtectQiongniangFruit(itemId: number, serverSec: number = nowSec()): boolean {
+    if (Number(itemId) !== FRUIT_ITEM_ID) return false;
+    if (rt.beginSec > 0 && serverSec < rt.beginSec) return false;
+    if (rt.brewEndSec > 0 && serverSec > rt.brewEndSec) return false;
+    return readSwitches().autoBrew;
 }
 
 function log(message: string, meta: Record<string, any>, warn = false): void {
@@ -344,17 +357,42 @@ function settlementAmount(reply: any): number {
 }
 
 async function finishBrewCycle(brewId: string, brew: any): Promise<boolean> {
+    const accountId = currentAccountId();
+    const qiongniangData = require('./qiongniang-data');
     let state = brewState(brew);
     let guard = 0;
     while (!state.finished && state.currentRound < state.maxRounds && guard < state.maxRounds + 1) {
         const reply = await continueBrew(brewId);
         const nextBrew = reply?.data?.qingmei_brew || {};
-        const quote = reply?.qingmei_quote || {};
+        const quote = reply?.qingmei_quote || reply?.data?.qingmei_quote || {};
+        const round = num(nextBrew.current_round) || num(quote.round) || (state.currentRound + 1);
+        const maxRounds = Math.max(1, num(nextBrew.max_rounds) || state.maxRounds);
+        const quotePrices = Array.isArray(nextBrew.quote_prices) ? nextBrew.quote_prices : [];
+        const quoteTotals = Array.isArray(nextBrew.quote_totals) ? nextBrew.quote_totals : [];
+        const unitPrice = num(quote.unit_price) || num(quotePrices[round - 1]);
+        const totalGold = num(quote.total_gold) || num(quoteTotals[round - 1]);
+        const doubled = !!quote.doubled;
+        const rateText = unitPrice > 0 ? `${(unitPrice / 10000).toFixed(2)}x` : '';
+        log(
+            `琼酿换万金：第 ${round}/${maxRounds} 轮升级完成${rateText ? `（倍率 ${rateText}${doubled ? '，暴击翻倍' : ''}）` : (doubled ? '（暴击翻倍）' : '')}，报价 ${totalGold || '?'} 金豆豆`,
+            { result: 'ok', round, maxRounds, unitPrice, totalGold, doubled },
+        );
+        try {
+            qiongniangData.recordQiongniangRound(accountId, {
+                source: 'auto',
+                round,
+                unitPrice,
+                totalGold,
+                doubled,
+                baseGold: num(nextBrew.base_gold) || state.baseGold,
+                maxRounds,
+            });
+        } catch { /* ignore */ }
         state = brewState({
             ...nextBrew,
-            current_round: num(nextBrew.current_round) || num(quote.round) || state.currentRound + 1,
-            max_rounds: num(nextBrew.max_rounds) || state.maxRounds,
-            finished: !!nextBrew.finished,
+            current_round: round,
+            max_rounds: maxRounds,
+            finished: !!nextBrew.finished || round >= maxRounds,
             base_gold: num(nextBrew.base_gold) || state.baseGold || 1,
         });
         guard += 1;
@@ -367,6 +405,18 @@ async function finishBrewCycle(brewId: string, brew: any): Promise<boolean> {
     const amount = settlementAmount(settled.reply);
     const rewardId = num(settled.reply?.qingmei_settlement?.reward?.id) || REWARD_ITEM_ID;
     const rewardName = rewardId === REWARD_ITEM_ID ? '金豆豆' : `物品 #${rewardId}`;
+    try {
+        qiongniangData.recordQiongniangSettlement(accountId, {
+            source: 'auto',
+            sellMode: settled.sellMode,
+            shared: settled.shared,
+            rewardItemId: rewardId,
+            rewardName,
+            rewardAmount: amount,
+            baseGold: state.baseGold,
+            maxRounds: state.maxRounds,
+        });
+    } catch { /* ignore */ }
     log(
         settled.shared
             ? `琼酿换万金：分享出售成功（1.5倍），获得 ${rewardName} ×${amount || '?'}`
@@ -396,8 +446,20 @@ async function runBrewIfPossible(discovered: any): Promise<boolean> {
         if (stacks.length === 0) break;
         const started = await startBrew(discovered.brewId, stacks);
         const total = stacks.reduce((sum, item) => sum + Number(item.count || 0), 0);
-        log(`琼酿换万金：已投入黑布林果实 ×${total} 开始酿造`, { result: 'ok', stacks: stacks.length, total });
         brew = started?.data?.qingmei_brew || { base_gold: num(started?.qingmei_brew_started?.base_gold) || 1, current_round: 0, max_rounds: DEFAULT_MAX_ROUNDS };
+        const baseGold = num(brew.base_gold) || num(started?.qingmei_brew_started?.base_gold);
+        const maxRounds = Math.max(1, num(brew.max_rounds) || DEFAULT_MAX_ROUNDS);
+        log(`琼酿换万金：已投入黑布林果实 ×${total} 开始酿造（底价 ${baseGold || '?'} 金豆豆）`, { result: 'ok', stacks: stacks.length, total, baseGold });
+        try {
+            require('./qiongniang-data').recordQiongniangStart(currentAccountId(), {
+                source: 'auto',
+                ingredientItemId: itemIds[0] || FRUIT_ITEM_ID,
+                ingredientName: '黑布林',
+                ingredientCount: total,
+                baseGold,
+                maxRounds,
+            });
+        } catch { /* ignore */ }
         await delay(rt.stepDelayMs);
         await finishBrewCycle(discovered.brewId, brew);
         acted = true;
@@ -421,14 +483,17 @@ async function runClaimIfPossible(discovered: any, serverSec: number): Promise<b
             dailySeed = dailyReply?.data?.qingmei_daily_seed || dailySeed;
         } catch { /* 列表未带领取状态时再查一次，失败则本轮跳过 */ }
     }
+    const dayKey = beijingDay(serverSec);
     if (dailySeed.claimed) {
-        rt.claimedDay = beijingDay(serverSec);
+        rt.claimedDay = dayKey;
+        try { require('./qiongniang-data').markQiongniangSeedClaimed(currentAccountId(), dayKey); } catch { /* ignore */ }
         return false;
     }
     const grantId = num(dailySeed?.grant?.grant_id);
     if (grantId <= 0) return false;
     const result = await claimDailySeed(discovered.dailyId, grantId);
-    rt.claimedDay = beijingDay(serverSec);
+    rt.claimedDay = dayKey;
+    try { require('./qiongniang-data').markQiongniangSeedClaimed(currentAccountId(), dayKey); } catch { /* ignore */ }
     if (result.already) return false;
     log(`琼酿换万金：今日黑布林种子已领取 ×${result.count}`, { result: 'ok', grantId });
     return true;
@@ -442,7 +507,9 @@ async function runQiongniangTick(nowMs: number = Date.now(), options: { force?: 
     if (rt.brewEndSec > 0 && sec > rt.brewEndSec) return false;
     if (rt.beginSec > 0 && sec < rt.beginSec) return false;
     if (!options.force && nowMs < rt.nextAt) return false;
+    if (options.force && nowMs < rt.retryUntil) return false;
     rt.nextAt = nowMs + CHECK_INTERVAL_MS;
+    rt.retryUntil = 0;
     try {
         const listed = await listActivities();
         const discovered = discoverActivities(listed, sec);
@@ -458,6 +525,7 @@ async function runQiongniangTick(nowMs: number = Date.now(), options: { force?: 
         return acted;
     } catch (error: any) {
         rt.nextAt = nowMs + RETRY_MS;
+        rt.retryUntil = nowMs + RETRY_MS;
         logOnce(`琼酿换万金：自动处理失败：${error?.message || error}，10 分钟后再试`, { result: 'error' }, true);
         return false;
     }
@@ -469,11 +537,22 @@ let activeTick: (() => Promise<any>) | null = null;
 function startFnosQiongniang(scheduler: any, runExclusive: (name: string, fn: () => Promise<any>) => Promise<any>): void {
     rt.lastLog = '';
     rt.nextAt = 0;
-    const skip = () => {
-        try { if (require('./fnos-quiet-priority').isFnosIdleActive()) return true; } catch { /* ignore */ }
+    rt.retryUntil = 0;
+    const quietIdle = () => {
+        try { return !!require('./fnos-quiet-priority').isFnosIdleActive(); } catch { return false; }
+    };
+    const miscWait = () => {
         try { return !!require('./fnos-timetable').miscShouldWait(); } catch { return false; }
     };
-    const tick = () => (skip() ? Promise.resolve(null) : runExclusive('fnos_qiongniang', () => runQiongniangTick())).catch(() => null);
+    // 定时回调本身已按 30 分钟节奏触发，传 force: true 避免与首次 22s 延迟触发相位错位而被跳过；撞上农忙时 30 秒后补跑。
+    const tick = () => {
+        if (quietIdle()) return Promise.resolve(null);
+        if (miscWait()) {
+            scheduler.setTimeoutTask('fnos_qiongniang_misc_retry', 30_000, tick);
+            return Promise.resolve(null);
+        }
+        return runExclusive('fnos_qiongniang', () => runQiongniangTick(Date.now(), { force: true })).catch(() => null);
+    };
     activeScheduler = scheduler;
     activeTick = tick;
     scheduler.setTimeoutTask('fnos_qiongniang_first', FIRST_TICK_DELAY_MS, tick);
@@ -482,6 +561,7 @@ function startFnosQiongniang(scheduler: any, runExclusive: (name: string, fn: ()
 
 function onFnosQiongniangConfigChanged(): void {
     rt.nextAt = 0;
+    rt.retryUntil = 0;
     rt.lastLog = '';
     if (activeScheduler && activeTick) {
         try { activeScheduler.setTimeoutTask('fnos_qiongniang_first', FIRST_TICK_DELAY_MS, activeTick); } catch { /* ignore */ }
@@ -494,6 +574,7 @@ function resetFnosQiongniangRuntime(): void {
     rt.beginSec = KNOWN_BEGIN_SEC;
     rt.claimedDay = '';
     rt.nextAt = 0;
+    rt.retryUntil = 0;
     rt.lastLog = '';
     rt.stepDelayMs = 0;
 }
@@ -508,6 +589,7 @@ module.exports = {
     SHARE_SCENE,
     DEFAULT_FNOS_QIONGNIANG_AUTO,
     normalizeFnosQiongniangAuto,
+    shouldProtectQiongniangFruit,
     collectFruitStacks,
     discoverActivities,
     runQiongniangTick,

@@ -405,6 +405,32 @@ export interface QingMeiQuoteDto {
   doubled: boolean
 }
 
+export interface QingMeiHistoryRoundDto {
+  round: number
+  unitPrice: number
+  totalGold: number
+  doubled: boolean
+}
+
+export interface QingMeiHistoryRecordDto {
+  id: string
+  startedAt: number
+  source: 'auto' | 'manual'
+  ingredientItemId: number
+  ingredientName: string
+  ingredientCount: number
+  baseGold: number
+  maxRounds: number
+  rounds: QingMeiHistoryRoundDto[]
+  status: 'brewing' | 'settled'
+  settledAt: number | null
+  sellMode: number | null
+  shared: boolean
+  rewardItemId: number
+  rewardName: string
+  rewardAmount: number
+}
+
 export interface QingMeiIngredientDto extends ActivityItemDto {
   uid: string
   key: string
@@ -435,6 +461,7 @@ export interface QingMeiActivityDto {
   quoteTotals: string[]
   quote: QingMeiQuoteDto | null
   dailySeed: { claimed: boolean, grantId: string, reward: ActivityItemDto } | null
+  history: QingMeiHistoryRecordDto[]
   actions: {
     claimSeed: ActivityActionDto
     start: ActivityActionDto
@@ -1092,6 +1119,29 @@ function normalizeQingMei(value: unknown): QingMeiActivityDto | null {
           reward: normalizeItem(dailySeedRaw.reward),
         }
       : null,
+    history: records(raw.history).map(entry => ({
+      id: text(entry.id),
+      startedAt: finiteNumber(entry.startedAt) || 0,
+      source: entry.source === 'manual' ? 'manual' : 'auto',
+      ingredientItemId: finiteNumber(entry.ingredientItemId) || 40017,
+      ingredientName: text(entry.ingredientName, '黑布林'),
+      ingredientCount: finiteNumber(entry.ingredientCount) || 0,
+      baseGold: finiteNumber(entry.baseGold) || 0,
+      maxRounds: finiteNumber(entry.maxRounds) || 3,
+      rounds: records(entry.rounds).map(r => ({
+        round: finiteNumber(r.round) || 0,
+        unitPrice: finiteNumber(r.unitPrice) || 0,
+        totalGold: finiteNumber(r.totalGold) || 0,
+        doubled: bool(r.doubled),
+      })),
+      status: entry.status === 'settled' ? 'settled' : 'brewing',
+      settledAt: entry.settledAt ? (finiteNumber(entry.settledAt) || null) : null,
+      sellMode: entry.sellMode === null || entry.sellMode === undefined ? null : (finiteNumber(entry.sellMode) || null),
+      shared: bool(entry.shared),
+      rewardItemId: finiteNumber(entry.rewardItemId) || 1005,
+      rewardName: text(entry.rewardName, '金豆豆'),
+      rewardAmount: finiteNumber(entry.rewardAmount) || 0,
+    })),
     actions: {
       claimSeed: action('claimSeed'),
       start: action('start'),

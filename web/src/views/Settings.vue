@@ -42,9 +42,8 @@ const fertilizerLandTypeOptions = [
 
 const router = useRouter()
 const route = useRoute()
-/** 农场「策略」独立页：复用本页的策略设置与自动控制，合成一页、一个保存按钮（与牧场「策略」页一致） */
-type StrategySection = 'strategy' | 'automation' | 'fnos-coop' | 'fnos-alt'
-const props = withDefaults(defineProps<{ strategyPage?: boolean, strategySection?: StrategySection }>(), { strategyPage: false, strategySection: 'strategy' })
+/** 农场「策略」独立页：复用本页的策略设置，并把自动控制、大小号、活动设置合并进来，与牧场「策略」页一样单栏逐块排列 */
+const props = withDefaults(defineProps<{ strategyPage?: boolean }>(), { strategyPage: false })
 // 策略页嵌入时始终按农场侧逻辑渲染（牧场路由下也一样），牧场自己的策略由 RanchStrategy 负责
 const strategyPage = computed(() => props.strategyPage)
 const inRanch = computed(() => route.meta.gameSpace === 'ranch' && !props.strategyPage)
@@ -64,7 +63,8 @@ const storedInitialTab = settingsTabKeys.includes(queryTab as SettingsTab)
   : storedTab === 'user' ? 'system' : (storedTab as SettingsTab) || 'account'
 // 「自动控制」「大小号协作」「活动设置」已移到「策略」页，设置页只剩账号管理与系统设置
 const settingsRemainingTabs: SettingsTab[] = ['account', 'system']
-const movedToStrategy: Record<string, string> = { 'strategy': 'farm', 'automation': 'automation', 'fnos-coop': 'fnos-coop', 'fnos-alt': 'fnos-alt' }
+// 自动控制、大小号、活动设置已并入「策略 → 农场」，旧链接一律转到农场
+const movedToStrategy: Record<string, string> = { 'strategy': 'farm', 'automation': 'farm', 'fnos-coop': 'farm', 'fnos-alt': 'farm' }
 function strategyRedirect(tab: string) {
   const target = movedToStrategy[tab]
   if (!target)
@@ -75,7 +75,7 @@ function strategyRedirect(tab: string) {
   return { name: inRanch.value ? 'ranch-strategy' : 'farm-strategy', query: { tab: target } }
 }
 const initialTab = props.strategyPage
-  ? props.strategySection
+  ? 'strategy'
   : !settingsRemainingTabs.includes(storedInitialTab) ? 'account' : storedInitialTab
 const activeTab = ref<SettingsTab>(initialTab)
 
@@ -96,7 +96,7 @@ watch(() => route.query.tab, (value) => {
   const nextTab = String(value || '')
   if (strategyPage.value)
     return
-  // 旧链接 settings?tab=strategy / automation / fnos-coop / fnos-alt 转到「策略」页对应标签
+  // 旧链接 settings?tab=strategy / automation / fnos-coop / fnos-alt 转到「策略 → 农场」
   const redirect = strategyRedirect(nextTab)
   if (redirect) {
     router.replace(redirect)
@@ -104,11 +104,6 @@ watch(() => route.query.tab, (value) => {
   }
   if (settingsRemainingTabs.includes(nextTab as SettingsTab) && nextTab !== activeTab.value)
     activeTab.value = nextTab as SettingsTab
-})
-
-watch(() => props.strategySection, (section) => {
-  if (strategyPage.value && section !== activeTab.value)
-    activeTab.value = section
 })
 
 const tabs = [
@@ -952,6 +947,7 @@ const localAutomationSettings = ref({
     friend_help: false,
     friend_bad: true,
     friend_rabbit: true,
+    friend_golden_bug: false,
     friend_help_exp_limit: false,
     friend_help_protect_dog_ignore_exp_limit: true,
     fertilizer_gift: false,
@@ -1022,6 +1018,7 @@ function syncLocalAutomationSettings() {
         friend_help: false,
         friend_bad: false,
         friend_rabbit: true,
+        friend_golden_bug: false,
         friend_help_exp_limit: false,
         friend_help_protect_dog_ignore_exp_limit: true,
         fertilizer_gift: false,
@@ -1060,6 +1057,7 @@ function syncLocalAutomationSettings() {
         friend_help: false,
         friend_bad: false,
         friend_rabbit: true,
+        friend_golden_bug: false,
         friend_help_exp_limit: false,
         friend_help_protect_dog_ignore_exp_limit: true,
         fertilizer_gift: false,
@@ -1735,7 +1733,20 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
           </div>
 
           <div v-else class="space-y-4" :class="{ 'farm-card rounded-2xl p-4': strategyPage }">
-            <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-if="strategyPage" class="mb-4 flex items-start gap-3">
+              <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-green-50 text-green-600 dark:bg-green-900/25 dark:text-green-400">
+                <span class="i-carbon-settings-adjust text-xl" />
+              </div>
+              <div>
+                <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                  种植策略
+                </h4>
+                <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  选种策略、巡查间隔和种植、偷菜延迟<span v-if="currentAccountName">（{{ currentAccountName }}）</span>
+                </p>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 gap-3" :class="{ 'md:grid-cols-2': !strategyPage }">
               <BaseSelect
                 v-model="localStrategySettings.plantingStrategy"
                 label="种植策略"
@@ -1974,6 +1985,37 @@ watch(() => statusStore.realtimeReconnectCount, (count) => {
               </BaseButton>
             </div>
           </div>
+
+          <!-- 策略页「农场」：自动控制、大小号、活动设置合并进来，单栏逐块排列（与牧场策略页一致） -->
+          <template v-if="strategyPage && !settingsLoading && currentAccountId && loadedAccountId === currentAccountId">
+            <!-- 自动控制（单栏，自带「保存自动控制」） -->
+            <AutomationSettingsForm
+              v-model="localAutomationSettings"
+              single-column
+              :saving="automationSaving"
+              :in-ranch="false"
+              :fertilizer-land-type-options="fertilizerLandTypeOptions"
+              :fertilizer-options="fertilizerOptions"
+              :account-id="currentAccountId || ''"
+              @save="saveAutomationSettings"
+            />
+            <!-- 大小号协作（大号/小号、小号照顾大号、在线期间来偷菜自动删除，各卡片自带保存） -->
+            <FnosForkSettings
+              section="coop"
+              single-column
+              :account-id="currentAccountId"
+              :account-name="currentAccountName"
+              hide-title
+            />
+            <!-- 活动设置（琼酿换万金、川蜀纪行、其他活动，自带保存） -->
+            <FnosForkSettings
+              section="activity"
+              single-column
+              :account-id="currentAccountId"
+              :account-name="currentAccountName"
+              hide-title
+            />
+          </template>
         </div>
 
         <!-- 自动控制 -->

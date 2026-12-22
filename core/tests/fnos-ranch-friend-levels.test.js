@@ -16,9 +16,9 @@ const lv = require('../dist/services/ranch/fnos-friend-levels');
 test('proto：GameFriend 字段 25 解码为 fnos_ranch_level', () => {
     const root = new protobuf.Root().loadSync(path.join(__dirname, '..', 'src', 'proto', 'friendpb.proto'), { keepCase: true });
     const T = root.lookupType('gamepb.friendpb.GameFriend');
-    // 1: 1288605885, 6: 57, 25: 3, 26: 780（抓包 1116-6 GetAll「青蛙王子」）
+    // 1: 900000101, 6: 57, 25: 3, 26: 780（抓包 1116-6 GetAll「测试好友」）
     const w = protobuf.Writer.create();
-    w.uint32(8).int64(1288605885).uint32(48).int64(57).uint32(200).int64(3).uint32(208).int64(780);
+    w.uint32(8).int64(900000101).uint32(48).int64(57).uint32(200).int64(3).uint32(208).int64(780);
     const f = T.toObject(T.decode(w.finish()), { longs: Number });
     assert.equal(f.fnos_ranch_level, 3);
     assert.equal(f.fnos_ranch_exp, 780);

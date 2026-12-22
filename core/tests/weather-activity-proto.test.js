@@ -156,3 +156,16 @@ test('friend weather scan keeps the five-friend batch contract', () => {
         { code: 'WEATHER_SCAN_BATCH_TOO_LARGE' },
     );
 });
+
+
+test('[Fix 5] 天气活动好友检查使用 normal 优先级且不缓存失败结果', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const src = fs.readFileSync(path.join(__dirname, '../src/services/weather-activity.ts'), 'utf8');
+    assert.match(src, /enterFriendFarm\(Number\(gid\), 'normal'\)/);
+    assert.match(src, /leaveFriendFarm\(Number\(gid\), 'normal'\)/);
+    const fnMatch = src.match(/async function performFriendFarmWeatherInspection[\s\S]*?\n\}/);
+    assert.ok(fnMatch);
+    const catchPart = fnMatch[0].split('} catch')[1].split('} finally')[0];
+    assert.doesNotMatch(catchPart, /friendWeatherCache\.set\(/, '失败结果不得写入 10 分钟缓存');
+});

@@ -568,13 +568,13 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                         checkpoint();
                     });
                     const blacklist = new Set(getRanchFriendBlacklist(process.env.FARM_ACCOUNT_ID));
-                    const friends = patrolFriends.filter(friend => !blacklist.has(friend.gid));
+                    const friends = fnosRanch.prioritizeFriendsForFeed(patrolFriends.filter(friend => !blacklist.has(friend.gid)));
                     if (!friends.length) return;
                     const hasBulkWork = canInteract('steal') || canInteract('produceFriend') || canInteract('cleanFriend') || fnosRanch.friendExtrasEnabled();
                     const times = hasBulkWork ? {} : await interactions.getInteractionTimes();
                     const wanted = (action: string) => canInteract(action) && times[action] !== 0;
                     const anyWanted = () => Object.keys(FRIEND_CONTROLS).some(wanted) || fnosRanch.friendExtrasEnabled();
-                    const statusDecides = () => !wanted('stroke') && !wanted('putMosquito');
+                    const statusDecides = () => !wanted('stroke') && !wanted('putMosquito') && !fnosRanch.friendExtrasEnabled();
                     if (anyWanted()) {
                         const visitOne = async (friend: any): Promise<void> => {
                             const gid = String(friend.gid);
@@ -635,8 +635,12 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                             }
                             pendingFriend = null;
                         };
-                        // 2026-11-17 好友时间表：先去到点的好友牧场（不占每轮 3 位的名额）
+                        // 2026-11-17 好友时间表：先去到点的好友牧场（不占每轮 3 位的名额）；小号补牧草时大号排最前
                         if (!anyWanted()) fnosDueRanch.length = 0;
+                        else if (fnosDueRanch.length > 1) {
+                            const orderedDue = fnosRanch.prioritizeFriendsForFeed(fnosDueRanch);
+                            fnosDueRanch.splice(0, fnosDueRanch.length, ...orderedDue);
+                        }
                         while (fnosDueRanch.length && anyWanted()) {
                             checkpoint();
                             const dueItem = fnosDueRanch[0];
@@ -694,6 +698,10 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
             if (cycleChanged) daily.markTasksChanged();
             // 2026-11-17 杂项（牧场任务 / 分享 / 每日福利 / 图鉴）只在空闲时做：30 秒内有收获 / 偷菜 / 帮忙到点就留到下一轮
             const miscWait = fnosMiscWait();
+            const hasPendingRanchMisc = (enabled('ranch_task') && due(daily.getTaskRoutineState()))
+                || (enabled('ranch_share') && due(daily.getShareRoutineState()))
+                || (enabled('ranch_daily_benefit') && due(daily.getBenefitRoutineState()))
+                || fnosRanch.hasForkWork();
             if (miscWait) log('牧场', '有收获 / 偷菜 / 帮忙即将到点，牧场任务、分享、每日福利、图鉴留到空闲时再做', { module: 'ranch', event: 'fnos牧场轮次', result: 'misc_deferred' });
             if (!miscWait) await phase('tasks', async () => { if (enabled('ranch_task') && due(daily.getTaskRoutineState())) { checkpoint(); await daily.claimTasks(); markStep(); } });
             if (!miscWait) await phase('share', async () => { if (enabled('ranch_share') && due(daily.getShareRoutineState())) { checkpoint(); await daily.claimShare(); markStep(); } });
@@ -706,7 +714,8 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
             lastCycleEndAt = Date.now();
             const bookDue = enabled('ranch_illustrated') && pendingBookKinds.size > 0;
             const shedDue = enabled('ranch_activate_shed') && shedCheckPending && shedNotifyAtStart !== shedNotifyRevision;
-            const nextRoutine = Math.min(nextCheckAt, nextActionAt, cycleChanged ? lastCycleEndAt + 30_000 : Infinity);
+            const miscRetryAt = miscWait && hasPendingRanchMisc ? lastCycleEndAt + 30_000 : Infinity;
+            const nextRoutine = Math.min(nextCheckAt, nextActionAt, cycleChanged ? lastCycleEndAt + 30_000 : Infinity, miscRetryAt);
             nextCheckAt = Math.max(lastCycleEndAt + SCENE_REENTRY_MS, bookDue || shedDue ? lastCycleEndAt : nextRoutine);
             retryAt = 0;
             resetCycle();

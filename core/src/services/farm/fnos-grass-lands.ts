@@ -139,7 +139,25 @@ function isGrassLand(land: any): boolean {
 }
 function excludeGrassLandIds(landIds: number[], lands: any[]): number[] {
     const grass = new Set((Array.isArray(lands) ? lands : []).filter(isGrassLand).map(l => num(l.id)));
+    // 2026-12-20 「最后 X 块地只种牧草」的保留地本身也不自动施肥（不管上面现在种的是什么；X=0 时为空）
+    for (const id of reservedGrassLandIds(lands)) grass.add(id);
     return (Array.isArray(landIds) ? landIds : []).filter(id => !grass.has(num(id)));
 }
 
-module.exports = { GRASS_SEED_ID, GRASS_PLANT_ID, GRASS_FRUIT_ID, isGrassLand, excludeGrassLandIds, GRASS_GOODS_ID, DEFAULT_FNOS_GRASS_LANDS, normalizeFnosGrassLands, pickGrassLandIds, plantFnosGrassLands };
+/**
+ * 2026-12-20 牧草保留地：已解锁土地按编号升序的最后 X 块（X = fnosGrassLands.count，0 = 关闭）。
+ * 若保留地是多格作物的从属地块（master_land_id 指向主地块），主地块也一并算入，避免给跨在保留地上的作物施肥。
+ */
+function reservedGrassLandIds(lands: any[], count: number = readConfig().count): number[] {
+    const list = Array.isArray(lands) ? lands : [];
+    const reserved = new Set(pickGrassLandIds(list, count));
+    if (reserved.size === 0) return [];
+    for (const land of list) {
+        if (!land || !reserved.has(num(land.id))) continue;
+        const master = num(land.master_land_id);
+        if (master > 0 && master !== num(land.id)) reserved.add(master);
+    }
+    return [...reserved].sort((a, b) => a - b);
+}
+
+module.exports = { reservedGrassLandIds, GRASS_SEED_ID, GRASS_PLANT_ID, GRASS_FRUIT_ID, isGrassLand, excludeGrassLandIds, GRASS_GOODS_ID, DEFAULT_FNOS_GRASS_LANDS, normalizeFnosGrassLands, pickGrassLandIds, plantFnosGrassLands };

@@ -19,7 +19,7 @@ test('proto：农场请求仍为空包，牧场请求编码为 1: 2；回包 22 
     assert.equal(Buffer.from(Req.encode(Req.create({})).finish()).toString('hex'), '');
     assert.equal(Buffer.from(Req.encode(Req.fromObject({ scene_id: 2 })).finish()).toString('hex'), '0802');
     const Rec = root.lookupType('gamepb.interactpb.InteractRecord');
-    const bytes = Rec.encode(Rec.fromObject({ server_time: 1794801972, action_type: 11, visitor_gid: 1285449118, times: 1, from_type: 2, level: 75, fnos_field19: 15, fnos_animal_id: 60002 })).finish();
+    const bytes = Rec.encode(Rec.fromObject({ server_time: 1794801972, action_type: 11, visitor_gid: 900000103, times: 1, from_type: 2, level: 75, fnos_field19: 15, fnos_animal_id: 60002 })).finish();
     const back = Rec.toObject(Rec.decode(bytes), { longs: Number });
     assert.equal(back.fnos_animal_id, 60002);
     assert.equal(back.action_type, 11);
@@ -28,7 +28,7 @@ test('proto：农场请求仍为空包，牧场请求编码为 1: 2；回包 22 
 test('normalizeRanchVisitor：13 偷取（产物+数量）、3 放蚊子、9 帮忙、11 抚摸、未知类型原样', () => {
     const names = { 1060002: '鸭蛋', 60002: '鸭' };
     const n = r => visitors.normalizeRanchVisitor(r, id => names[id] || '');
-    const steal = n({ server_time: 1794800967, action_type: 13, visitor_gid: 1277708204, nick: '苦咖啡', crop_id: 1060002, crop_count: 9, times: 2, level: 99 });
+    const steal = n({ server_time: 1794800967, action_type: 13, visitor_gid: 900000102, nick: '测试访客', crop_id: 1060002, crop_count: 9, times: 2, level: 99 });
     assert.equal(steal.actionKey, 'steal');
     assert.equal(steal.actionCertain, true);
     assert.equal(steal.actionDetail, '偷取 鸭蛋 × 9');

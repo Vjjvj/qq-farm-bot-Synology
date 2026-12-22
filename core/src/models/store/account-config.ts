@@ -139,6 +139,7 @@ function getConfigSnapshot(accountId?: unknown): AccountConfig & { ui: typeof gl
         // 2026-12-10 节令日历。未单独保存过时不带这个字段，读取回退到 fnosRanch
         ...(cfg.fnosSolar ? { fnosSolar: { ...cfg.fnosSolar } } : {}),
         travelAuto: cfg.travelAuto !== false,
+        travelDepart: { ...(cfg.travelDepart || { autoDepart: true, foodId: 0, gearId: -1, petId: 0, autoInvite: false, inviteMaxCount: 5, autoBuyFood: true, autoBuyFoodGoodsId: 0 }) },
         ui: { ...globalConfig.ui },
     } as any;
 }
@@ -390,6 +391,14 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
         const beforeTravel = next.travelAuto !== false;
         next.travelAuto = !!cfg.travelAuto;
         if ((next.travelAuto !== false) !== beforeTravel) {
+            try { require('../../services/travel-activity').onTravelAutoConfigChanged(); } catch { /* ignore */ }
+        }
+    }
+
+    if (cfg.travelDepart !== undefined && cfg.travelDepart !== null) {
+        const beforeDepart = JSON.stringify(next.travelDepart || null);
+        next.travelDepart = require('../../services/travel-activity').normalizeTravelDepart(cfg.travelDepart, next.travelDepart);
+        if (JSON.stringify(next.travelDepart) !== beforeDepart) {
             try { require('../../services/travel-activity').onTravelAutoConfigChanged(); } catch { /* ignore */ }
         }
     }

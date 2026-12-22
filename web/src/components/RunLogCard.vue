@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { FnosErrorLevelFilter, FnosLogView } from '@/utils/fnos-log-categories'
 import type { FnosFarmDaySummary, FnosLogSpaceView, FnosRanchDaySummary } from '@/utils/fnos-log-space'
+import type { TodayDeltaItem, TodayDeltaView } from '@/utils/fnos-overview'
 import { useIntervalFn } from '@vueuse/core'
 import { NTab, NTabs } from 'naive-ui/es/tabs'
 import { storeToRefs } from 'pinia'
@@ -28,6 +29,7 @@ import {
   fnosRanchSummaryParts,
   fnosSaveLogSpaceView,
 } from '@/utils/fnos-log-space'
+import { formatTodayDelta, todayDeltaTone } from '@/utils/fnos-overview'
 
 /**
  * 2026-11-17 运行日志：农场、牧场合成一张卡片。
@@ -275,9 +277,44 @@ async function loadSpaceSummary(kind: 'farm' | 'ranch') {
   }
 }
 
+// 2026-12-22 今日农场 / 今日牧场：经验、资产、库存的每日净增减（服务端按账号持久化当天基准，随概览缓存一起返回）
+const todayDelta = ref<TodayDeltaView | null>(null)
+// 按类别分段展示：经验增减 / 资产增减 / 库存增减 各自独立一行
+function deltaSections(space: 'farm' | 'ranch') {
+  const side = todayDelta.value?.[space]
+  if (!side)
+    return []
+  const clean = (list: unknown) => (Array.isArray(list) ? list : []).filter((i: any) => i && typeof i === 'object' && Number.isFinite(Number(i.delta))) as TodayDeltaItem[]
+  return [
+    { key: 'exp', label: '经验', items: clean(side.exp) },
+    { key: 'assets', label: '资产', items: clean(side.assets) },
+    { key: 'stock', label: '库存', items: clean(side.stock) },
+  ].filter(g => g.items.length > 0)
+}
+const farmDeltaGroups = computed(() => deltaSections('farm'))
+const ranchDeltaGroups = computed(() => deltaSections('ranch'))
+
+async function loadTodayDelta() {
+  const id = currentAccountId.value
+  if (!id) {
+    todayDelta.value = null
+    return
+  }
+  try {
+    const { data } = await api.get('/api/fnos/overview-cache', { headers: { 'x-account-id': id }, skipErrorToast: true } as any)
+    if (id !== currentAccountId.value)
+      return
+    todayDelta.value = data?.ok ? (data.data?.todayDelta || null) : null
+  }
+  catch {
+    // 增减是补充信息，读不到不影响日志
+  }
+}
+
 function loadSummaries() {
   loadSpaceSummary('farm')
   loadSpaceSummary('ranch')
+  loadTodayDelta()
 }
 
 let midnightTimer: ReturnType<typeof setTimeout> | undefined
@@ -307,6 +344,7 @@ watch([space], async () => {
 watch(currentAccountId, async () => {
   farmSummary.value = null
   ranchSummary.value = null
+  todayDelta.value = null
   await loadLogs(true)
   scrollToBottom()
   loadSummaries()
@@ -445,15 +483,49 @@ useIntervalFn(loadSummaries, 60000)
     </div>
 
     <div v-if="showFarmSummary" class="fnos-day-summary fnos-day-summary--farm mb-3" title="从升级到这一版开始按天累计，按北京时间 0 点切日，重启不丢；清空日志不会清掉汇总">
-      <span class="fnos-day-summary__title">今日农场</span>
-      <span class="fnos-day-summary__steal">{{ farmSummaryParts.steal }}</span>
-      <span v-for="part in farmSummaryParts.actions" :key="part">{{ part }}</span>
+      <div class="fnos-day-summary__title">
+        今日农场
+      </div>
+      <div class="fnos-day-summary__section">
+        <div class="fnos-day-summary__label">
+          操作统计
+        </div>
+        <div class="fnos-day-summary__items">
+          <span class="fnos-day-summary__steal">{{ farmSummaryParts.steal }}</span>
+          <span v-for="part in farmSummaryParts.actions" :key="part">{{ part }}</span>
+        </div>
+      </div>
+      <div v-for="grp in farmDeltaGroups" :key="grp.key" class="fnos-day-summary__section">
+        <div class="fnos-day-summary__label">
+          {{ grp.label }}增减
+        </div>
+        <div class="fnos-day-summary__items">
+          <span v-for="item in grp.items" :key="item.key" class="fnos-day-summary__delta">{{ item.label }} <b :class="`is-${todayDeltaTone(item)}`">{{ formatTodayDelta(item) }}</b></span>
+        </div>
+      </div>
     </div>
 
     <div v-if="showRanchSummary" class="fnos-day-summary fnos-day-summary--ranch mb-3" title="从升级到这一版开始按天累计，按北京时间 0 点切日，重启不丢；清空日志不会清掉汇总">
-      <span class="fnos-day-summary__title">今日牧场</span>
-      <span class="fnos-day-summary__steal">{{ ranchSummaryParts.steal }}</span>
-      <span v-for="part in ranchSummaryParts.actions" :key="part">{{ part }}</span>
+      <div class="fnos-day-summary__title">
+        今日牧场
+      </div>
+      <div class="fnos-day-summary__section">
+        <div class="fnos-day-summary__label">
+          操作统计
+        </div>
+        <div class="fnos-day-summary__items">
+          <span class="fnos-day-summary__steal">{{ ranchSummaryParts.steal }}</span>
+          <span v-for="part in ranchSummaryParts.actions" :key="part">{{ part }}</span>
+        </div>
+      </div>
+      <div v-for="grp in ranchDeltaGroups" :key="grp.key" class="fnos-day-summary__section">
+        <div class="fnos-day-summary__label">
+          {{ grp.label }}增减
+        </div>
+        <div class="fnos-day-summary__items">
+          <span v-for="item in grp.items" :key="item.key" class="fnos-day-summary__delta">{{ item.label }} <b :class="`is-${todayDeltaTone(item)}`">{{ formatTodayDelta(item) }}</b></span>
+        </div>
+      </div>
     </div>
 
     <div ref="logContainer" class="log-list" :class="{ 'log-list--single': space !== 'all' }" @scroll="onLogScroll">
@@ -522,10 +594,9 @@ useIntervalFn(loadSummaries, 60000)
 
 .fnos-day-summary {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  padding: 6px 10px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
   border-radius: var(--ui-radius-control);
   color: var(--ui-muted);
   font-size: 12px;
@@ -553,8 +624,58 @@ useIntervalFn(loadSummaries, 60000)
   color: var(--ui-violet);
 }
 
+/* 操作统计 / 经验增减 / 资产增减 / 库存增减 各占一段，段与段之间换行并以虚线分隔 */
+.fnos-day-summary__section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fnos-day-summary__section + .fnos-day-summary__section {
+  padding-top: 6px;
+  border-top: 1px dashed color-mix(in srgb, var(--ui-muted) 30%, transparent);
+}
+
+.fnos-day-summary__label {
+  font-size: 11px;
+  font-weight: var(--fw-600);
+  opacity: 0.85;
+}
+
+.fnos-day-summary__items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
 .fnos-day-summary__steal {
   color: var(--ui-ink);
+}
+
+.fnos-day-summary__delta {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.fnos-day-summary__delta b {
+  font-weight: var(--fw-600);
+}
+
+.fnos-day-summary__delta b.is-up {
+  color: #059669;
+}
+
+.fnos-day-summary__delta b.is-down {
+  color: #f43f5e;
+}
+
+:global(.dark) .fnos-day-summary__delta b.is-up {
+  color: #34d399;
+}
+
+:global(.dark) .fnos-day-summary__delta b.is-down {
+  color: #fb7185;
 }
 
 .log-row__space {
