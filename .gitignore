@@ -78,3 +78,6 @@ cloud-data-auth.env
 
 # 本地诊断脚本产物（二维码、抓包、临时对照文件）
 tools/out/
+
+# 本地渠道诊断脚本产物
+core/tools/out/
