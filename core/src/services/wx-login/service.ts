@@ -947,7 +947,26 @@ export class WxLoginService {
     private async confirmPcmgr(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
         if (!session.state) throw new Error('WeChat login session is missing the device guid');
         const creds = await pcmgrExchangeCode(session.oauthCode!, session.state);
-        const loginBuffer = await pcmgrFetchBuffer(creds);
+        log.info('pcmgr credentials exchanged', {
+            accountId: creds.accountId,
+            loginKeyLength: creds.loginKey.length,
+            guid: creds.clientGuid.slice(0, 8),
+            renewInterval: creds.renewInterval,
+            nicknameLength: creds.nickname.length,
+            openidLength: creds.openid.length,
+        });
+        let loginBuffer: string;
+        try {
+            loginBuffer = await pcmgrFetchBuffer(creds);
+        } catch (error: any) {
+            log.warn('pcmgr FetchBuffer failed', {
+                accountId: creds.accountId,
+                loginKeyLength: creds.loginKey.length,
+                guid: creds.clientGuid.slice(0, 8),
+                error: error?.message || String(error),
+            });
+            throw error;
+        }
         session.cookies.clear();
         session.openid = creds.openid || pcmgrIdentity(creds);
         session.nickname = creds.nickname;
