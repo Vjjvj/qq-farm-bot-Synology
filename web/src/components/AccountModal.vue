@@ -741,9 +741,17 @@ onBeforeUnmount(() => {
                 </NRadio>
               </div>
             </NRadioGroup>
-            <p class="mt-1 text-xs opacity-60">
-              应用宝渠道提示「账号存在登录风险」时，请切换到雷电或 QQ浏览器渠道重新扫码
-            </p>
+            <div class="mt-1 space-y-0.5 text-xs opacity-60">
+              <p v-if="wxChannel === 'appstore'">
+                默认渠道，凭据自动续期。提示「账号存在登录风险（-105）」表示该微信被应用宝风控，请换渠道扫码。
+              </p>
+              <p v-else-if="wxChannel === 'ldplayer'">
+                ⚠️ 仅限短期应急使用：凭据无续期接口，有效期短（实测约 20 分钟～数小时），掉线后需重新扫码。
+              </p>
+              <p v-else>
+                推荐日常使用：凭据含 refresh_token 可自动续期，长期稳定。首次扫码需在手机上确认小游戏权限。
+              </p>
+            </div>
           </div>
           <div class="min-h-64 flex flex-col items-center justify-center gap-3">
             <div v-if="wxQrUrl" class="bg-white p-2">
