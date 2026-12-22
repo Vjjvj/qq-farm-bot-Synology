@@ -14,6 +14,13 @@ import {
     isValidAppstoreGuid,
 } from './device-store';
 import type { WxLoginDevice, WxLoginDeviceStore } from './device-store';
+import {
+    PCMGR_HOST_APP_ID,
+    pcmgrExchangeCode,
+    pcmgrFetchBuffer,
+    pcmgrIdentity,
+    type PcmgrCredentials,
+} from './pcmgr-protocol';
 
 const { createModuleLogger } = require('../logger');
 
@@ -50,9 +57,20 @@ function wsDataToString(data: RawData): string {
 
 export type ScanStatus = 'waiting' | 'scanned' | 'authorized' | 'cancelled' | 'expired';
 
+/** 微信扫码登录渠道：appstore=应用宝（默认），pcmgr=电脑管家。 */
+export type WxLoginChannel = 'appstore' | 'pcmgr';
+
+export function normalizeWxLoginChannel(raw: unknown): WxLoginChannel {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s === 'pcmgr' || s === 'pcmgr' || s === 'guanjia' || s === 'pc manager') return 'pcmgr';
+    return 'appstore';
+}
+
 export interface WxLoginSession {
     cookies: Map<string, string>;
     uuid: string;
+    /** 扫码渠道：appstore=应用宝（默认），pcmgr=电脑管家。 */
+    channel: WxLoginChannel;
     /** OAuth state：回调网关校验要求的 32 位十六进制随机串，同时作为 guid Cookie。 */
     state?: string;
     /** 回调网关校验要求的 36 位十六进制独立 PC 型设备标识（offset 24 = 3000）。 */
@@ -70,6 +88,8 @@ export interface WxLoginSession {
     openid?: string;
     nickname?: string;
     loginBuffer?: string;
+    /** pcmgr 渠道的电脑管家凭据（confirm 成功后填充）。 */
+    pcmgrCredentials?: PcmgrCredentials;
 }
 
 export interface WxLoginServiceOptions {
@@ -574,6 +594,8 @@ interface PendingDevice {
 export interface WxLoginQrSessionOptions {
     /** 已有账号重新扫码时传入；为空表示新增账号，签发临时独立设备。 */
     accountId?: string;
+    /** 扫码渠道：appstore=应用宝（默认），pcmgr=电脑管家。 */
+    channel?: WxLoginChannel;
 }
 
 export class WxLoginService {
@@ -822,27 +844,41 @@ export class WxLoginService {
     async createQrSession(options: WxLoginQrSessionOptions = {}): Promise<{ session: WxLoginSession; qr: Buffer }> {
         const cookies = new Map<string, string>();
         const requestedAccountId = String(options.accountId || '').trim() || undefined;
+        const channel = normalizeWxLoginChannel(options.channel);
         const device = await this.resolveSessionDevice(requestedAccountId);
         const state = device.guid;
         const qimei36 = device.qimei36;
         if (!isPCAppstoreQimei36(qimei36)) {
             throw new Error(`Invalid PC qimei36 issued for session: ${qimei36 || '(empty)'}`);
         }
-        try {
-            await this.acquireSubscriptionFn(state, qimei36);
-        } catch (error) {
-            if (device.persistent) this.rotateAccountDevice({ cookies, uuid: '', state, accountId: device.accountId }, 'subscribe registration failed');
-            throw error;
+        if (channel === 'appstore') {
+            try {
+                await this.acquireSubscriptionFn(state, qimei36);
+            } catch (error) {
+                if (device.persistent) this.rotateAccountDevice({ cookies, uuid: '', state, channel, accountId: device.accountId }, 'subscribe registration failed');
+                throw error;
+            }
         }
-        const params = new URLSearchParams({
-            appid: OAUTH_APP_ID,
-            redirect_uri: `${CALLBACK_URL}?login_type=WX`,
-            response_type: 'code',
-            scope: 'snsapi_login,snsapi_runtime_pcsdk',
-            state,
-            fast_login: '1',
-            self_redirect: 'true',
-        });
+        const params = new URLSearchParams(
+            channel === 'pcmgr'
+                ? {
+                    appid: PCMGR_HOST_APP_ID,
+                    redirect_uri: 'https://security.guanjia.qq.com/login',
+                    response_type: 'code',
+                    scope: 'snsapi_login,snsapi_runtime_pcsdk',
+                    state: '233',
+                    self_redirect: 'true',
+                }
+                : {
+                    appid: OAUTH_APP_ID,
+                    redirect_uri: `${CALLBACK_URL}?login_type=WX`,
+                    response_type: 'code',
+                    scope: 'snsapi_login,snsapi_runtime_pcsdk',
+                    state,
+                    fast_login: '1',
+                    self_redirect: 'true',
+                },
+        );
         const page = await request(`${QR_CONNECT_URL}?${params}`, cookies, {
             headers: {
                 'User-Agent': USER_AGENT,
@@ -854,7 +890,7 @@ export class WxLoginService {
         if (!uuid) throw new Error('Unable to parse the WeChat QR session');
         const qr = await request(`${QR_IMAGE_BASE}${encodeURIComponent(uuid)}`, cookies);
         if (qr.status < 200 || qr.status >= 300) throw new Error(`Unable to download WeChat QR image (HTTP ${qr.status})`);
-        return { session: { cookies, uuid, state, guidRegistered: true, qimei36, persistentDevice: device.persistent, accountId: device.accountId }, qr: qr.body };
+        return { session: { cookies, uuid, channel, state, guidRegistered: channel === 'appstore', qimei36, persistentDevice: device.persistent && channel === 'appstore', accountId: device.accountId }, qr: qr.body };
     }
 
     async poll(session: WxLoginSession): Promise<ScanStatus> {
@@ -879,6 +915,7 @@ export class WxLoginService {
 
     async confirm(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
         if (!session.oauthCode) throw new Error('Waiting for scan authorization');
+        if (session.channel === 'pcmgr') return this.confirmPcmgr(session);
         if (!session.state) throw new Error('WeChat login session is missing the OAuth state');
         let qimei36 = normalizeAppstoreQimei36(session.qimei36);
         if (!isPCAppstoreQimei36(qimei36)) {
@@ -904,6 +941,19 @@ export class WxLoginService {
             // 回调完成后释放该 guid 的订阅守护；已绑定账号设备的订阅常驻复用（心跳 + 自动重连），不随单个会话结束断开。
             if (!session.persistentDevice) this.releaseSubscriptionFn(session.state);
         }
+    }
+
+    /** pcmgr 渠道：OAuth code → 管家凭据 → 原生 RPC 获取 login buffer。 */
+    private async confirmPcmgr(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
+        if (!session.state) throw new Error('WeChat login session is missing the device guid');
+        const creds = await pcmgrExchangeCode(session.oauthCode!, session.state);
+        const loginBuffer = await pcmgrFetchBuffer(creds);
+        session.cookies.clear();
+        session.openid = creds.openid || pcmgrIdentity(creds);
+        session.nickname = creds.nickname;
+        session.loginBuffer = loginBuffer;
+        session.pcmgrCredentials = creds;
+        return { openid: session.openid, loginBuffer };
     }
 
     private async exchangeCallback(session: WxLoginSession, qimei36: string): Promise<{ openid: string; loginBuffer: string }> {

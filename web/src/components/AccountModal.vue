@@ -28,6 +28,8 @@ const loginSettings = ref({
   napCatSignature: '',
 })
 let loginSettingsRequestVersion = 0
+/** 微信扫码渠道：appstore=应用宝（默认），pcmgr=电脑管家（应用宝风控 -105 时可切换）。 */
+const wxChannel = ref<'appstore' | 'pcmgr'>('appstore')
 const wxTaskId = ref('')
 const wxStatus = ref('')
 const wxError = ref('')
@@ -364,6 +366,7 @@ async function startWxLogin() {
     const reloginAccountId = props.editData?.id !== undefined && props.editData?.id !== null ? String(props.editData.id).trim() : ''
     const response = await api.post('/api/wx-login/tasks', {
       app_id: 'wx5306c5978fdb76e4',
+      channel: wxChannel.value,
       ...(reloginAccountId ? { accountId: reloginAccountId } : {}),
     })
     const task = response.data?.data
@@ -380,7 +383,7 @@ async function startWxLogin() {
       return
     wxQrObjectUrl = URL.createObjectURL(qrResponse.data)
     wxQrUrl.value = wxQrObjectUrl
-    wxStatus.value = '等待微信扫码'
+    wxStatus.value = wxChannel.value === 'pcmgr' ? '等待微信扫码（电脑管家渠道）' : '等待微信扫码'
     void pollWxLogin(taskId, flowVersion)
   }
   catch (error: any) {
@@ -719,6 +722,24 @@ onBeforeUnmount(() => {
             placeholder="留空时使用微信昵称"
             class="farm-input"
           />
+          <div>
+            <p class="mb-2 text-sm opacity-70">
+              登录渠道
+            </p>
+            <NRadioGroup v-model:value="wxChannel" name="wx-login-channel" @update:value="startWxLogin">
+              <div class="flex flex-wrap gap-4">
+                <NRadio value="appstore">
+                  应用宝
+                </NRadio>
+                <NRadio value="pcmgr">
+                  电脑管家
+                </NRadio>
+              </div>
+            </NRadioGroup>
+            <p class="mt-1 text-xs opacity-60">
+              应用宝渠道提示「账号存在登录风险」时，请切换到电脑管家渠道重新扫码
+            </p>
+          </div>
           <div class="min-h-64 flex flex-col items-center justify-center gap-3">
             <div v-if="wxQrUrl" class="bg-white p-2">
               <img :src="wxQrUrl" alt="微信登录二维码" class="h-52 w-52">

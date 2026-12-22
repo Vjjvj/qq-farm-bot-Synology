@@ -275,7 +275,10 @@ test('file device store: per-account v2 format, 0600 atomic write, legacy single
         const g2 = 'b'.repeat(32);
         store.set('1', { guid: g1, qimei36: stubPcQimei36(g1) });
         store.set('2', { guid: g2, qimei36: stubPcQimei36(g2) });
-        assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+        // Windows 的 POSIX 权限位语义不同（chmod 0600 也报告 0666），仅在非 Windows 断言。
+        if (process.platform !== 'win32') {
+            assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+        }
         assert.deepEqual(fs.readdirSync(path.dirname(file)), ['wx-login-device.json'], 'no temp file left');
         const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert.equal(onDisk.version, 2);
