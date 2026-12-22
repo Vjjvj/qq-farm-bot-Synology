@@ -267,6 +267,11 @@ function nonceFor(iv: Buffer, seq: number, response: boolean): Buffer {
 function decryptPacket(raw: Buffer, key: Buffer, iv: Buffer, cmd: number, seq: number): Buffer {
     const body = readPacketBody(raw, cmd, seq);
     const tag = raw.subarray(24, 40);
+    if (body.length === 0) {
+        // 服务器返回空壳（仅 outer 头）：业务请求被拒（凭据无效/过期或风控），
+        // 其 tag 不是有效 GCM 标签，直接给出明确错误而不是晦涩的认证失败。
+        throw new Error(`PCMgr command ${cmd} rejected by server (empty response envelope)`);
+    }
     const plain = crypto.createDecipheriv('aes-128-gcm', key, nonceFor(iv, seq, true));
     plain.setAAD(Buffer.alloc(0));
     plain.setAuthTag(tag);
