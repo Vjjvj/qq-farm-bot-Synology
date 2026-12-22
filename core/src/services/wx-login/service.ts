@@ -14,13 +14,6 @@ import {
     isValidAppstoreGuid,
 } from './device-store';
 import type { WxLoginDevice, WxLoginDeviceStore } from './device-store';
-import {
-    PCMGR_HOST_APP_ID,
-    pcmgrExchangeCode,
-    pcmgrFetchBuffer,
-    pcmgrIdentity,
-    type PcmgrCredentials,
-} from './pcmgr-protocol';
 
 const { createModuleLogger } = require('../logger');
 
@@ -34,6 +27,11 @@ const CALLBACK_REFERER = 'https://open.weixin.qq.com/';
 const LOGIN_BUFFER_URL = 'https://yybadaccess.3g.qq.com/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth';
 const USER_INFO_URL = 'https://yybadaccess.3g.qq.com/pc_yyb/pcyyb_get_user_info';
 const OAUTH_APP_ID = 'wxd44977328b36e647';
+// 雷电模拟器游戏中心渠道（YYB-Go-Enhanced internal/ldplayer）：
+// OAuth 回调 ldmnq.com，OAuth code 直接换 buffer（GET JSON，无中间凭据层）。
+const LDPLAYER_OAUTH_APP_ID = 'wx56135c126042c9e7';
+const LDPLAYER_REDIRECT_URI = 'https://www.ldmnq.com/ldy/pcbox/tencent-login.html';
+const LDPLAYER_BUFFER_URL = 'https://game-service.ldmnq.com/mini-game/wechat/login';
 // 腾讯 pcyyb_oauth 网关校验官方应用宝客户端特征（YYB-Go-Enhanced #198/#199 / v0.3.26）：
 // 1) UA 需带 YYBAppClient 标识（2026-12-14 起为 CefView 变体）；
 // 2) 每个 guid 需经 snowflake /ola/v2 (cpt=1) 实时签发独立 PC 型 qimei36（offset 24 = 3000）；
@@ -57,19 +55,19 @@ function wsDataToString(data: RawData): string {
 
 export type ScanStatus = 'waiting' | 'scanned' | 'authorized' | 'cancelled' | 'expired';
 
-/** 微信扫码登录渠道：appstore=应用宝（默认），pcmgr=电脑管家。 */
-export type WxLoginChannel = 'appstore' | 'pcmgr';
+/** 微信扫码登录渠道：appstore=应用宝（默认），ldplayer=雷电模拟器。 */
+export type WxLoginChannel = 'appstore' | 'ldplayer';
 
 export function normalizeWxLoginChannel(raw: unknown): WxLoginChannel {
     const s = String(raw || '').trim().toLowerCase();
-    if (s === 'pcmgr' || s === 'pcmgr' || s === 'guanjia' || s === 'pc manager') return 'pcmgr';
+    if (s === 'ldplayer' || s === 'ld' || s === 'leidian') return 'ldplayer';
     return 'appstore';
 }
 
 export interface WxLoginSession {
     cookies: Map<string, string>;
     uuid: string;
-    /** 扫码渠道：appstore=应用宝（默认），pcmgr=电脑管家。 */
+    /** 扫码渠道：appstore=应用宝（默认），ldplayer=雷电模拟器。 */
     channel: WxLoginChannel;
     /** OAuth state：回调网关校验要求的 32 位十六进制随机串，同时作为 guid Cookie。 */
     state?: string;
@@ -88,8 +86,6 @@ export interface WxLoginSession {
     openid?: string;
     nickname?: string;
     loginBuffer?: string;
-    /** pcmgr 渠道的电脑管家凭据（confirm 成功后填充）。 */
-    pcmgrCredentials?: PcmgrCredentials;
 }
 
 export interface WxLoginServiceOptions {
@@ -167,6 +163,50 @@ function requiredCookie(cookies: Map<string, string>, name: string): string {
     const value = cookies.get(name);
     if (!value) throw new Error(`WeChat OAuth callback did not provide ${name}`);
     return value;
+}
+
+/** 解析登录 buffer 的顶层 length-delimited protobuf 字段（num → bytes）。 */
+function parsePbFields(raw: Buffer): Map<number, Buffer> {
+    const fields = new Map<number, Buffer>();
+    let i = 0;
+    while (i < raw.length) {
+        let tag = 0n;
+        let shift = 0n;
+        for (;;) {
+            if (i >= raw.length) throw new Error('malformed buffer protobuf tag');
+            const b = raw[i++];
+            tag |= BigInt(b & 0x7f) << shift;
+            if ((b & 0x80) === 0) break;
+            shift += 7n;
+        }
+        const num = Number(tag >> 3n);
+        const wire = Number(tag & 0x7n);
+        if (wire === 0) {
+            // varint 字段：跳过
+            for (;;) {
+                if (i >= raw.length) throw new Error('malformed buffer protobuf varint');
+                const b = raw[i++];
+                if ((b & 0x80) === 0) break;
+            }
+        } else if (wire === 2) {
+            let len = 0n;
+            shift = 0n;
+            for (;;) {
+                if (i >= raw.length) throw new Error('malformed buffer protobuf length');
+                const b = raw[i++];
+                len |= BigInt(b & 0x7f) << shift;
+                if ((b & 0x80) === 0) break;
+                shift += 7n;
+            }
+            const l = Number(len);
+            if (l < 0 || l > raw.length - i) throw new Error(`buffer protobuf field ${num} length out of bounds`);
+            if (!fields.has(num)) fields.set(num, raw.subarray(i, i + l));
+            i += l;
+        } else {
+            throw new Error(`unsupported buffer protobuf wire type ${wire} (field ${num})`);
+        }
+    }
+    return fields;
 }
 
 /**
@@ -594,7 +634,7 @@ interface PendingDevice {
 export interface WxLoginQrSessionOptions {
     /** 已有账号重新扫码时传入；为空表示新增账号，签发临时独立设备。 */
     accountId?: string;
-    /** 扫码渠道：appstore=应用宝（默认），pcmgr=电脑管家。 */
+    /** 扫码渠道：appstore=应用宝（默认），ldplayer=雷电模拟器。 */
     channel?: WxLoginChannel;
 }
 
@@ -860,13 +900,13 @@ export class WxLoginService {
             }
         }
         const params = new URLSearchParams(
-            channel === 'pcmgr'
+            channel === 'ldplayer'
                 ? {
-                    appid: PCMGR_HOST_APP_ID,
-                    redirect_uri: 'https://security.guanjia.qq.com/login',
+                    appid: LDPLAYER_OAUTH_APP_ID,
+                    redirect_uri: LDPLAYER_REDIRECT_URI,
                     response_type: 'code',
                     scope: 'snsapi_login,snsapi_runtime_pcsdk',
-                    state: '233',
+                    state: 'ldplayer',
                     self_redirect: 'true',
                 }
                 : {
@@ -915,7 +955,7 @@ export class WxLoginService {
 
     async confirm(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
         if (!session.oauthCode) throw new Error('Waiting for scan authorization');
-        if (session.channel === 'pcmgr') return this.confirmPcmgr(session);
+        if (session.channel === 'ldplayer') return this.confirmLdplayer(session);
         if (!session.state) throw new Error('WeChat login session is missing the OAuth state');
         let qimei36 = normalizeAppstoreQimei36(session.qimei36);
         if (!isPCAppstoreQimei36(qimei36)) {
@@ -943,35 +983,41 @@ export class WxLoginService {
         }
     }
 
-    /** pcmgr 渠道：OAuth code → 管家凭据 → 原生 RPC 获取 login buffer。 */
-    private async confirmPcmgr(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
-        if (!session.state) throw new Error('WeChat login session is missing the device guid');
-        const creds = await pcmgrExchangeCode(session.oauthCode!, session.state);
-        log.info('pcmgr credentials exchanged', {
-            accountId: creds.accountId,
-            loginKeyLength: creds.loginKey.length,
-            guid: creds.clientGuid.slice(0, 8),
-            renewInterval: creds.renewInterval,
-            nicknameLength: creds.nickname.length,
-            openidLength: creds.openid.length,
+    /**
+     * 雷电渠道：OAuth code 直接 GET 换 buffer（{"code":200,"data":"<base64>"}），
+     * 无中间凭据层。buffer 与 getNativeWxLoginCode 兼容（host = 雷电 appid）。
+     */
+    private async confirmLdplayer(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
+        const url = `${LDPLAYER_BUFFER_URL}?code=${encodeURIComponent(session.oauthCode!)}`;
+        const response = await request(url, session.cookies, {
+            method: 'POST',
+            headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
         });
-        let loginBuffer: string;
-        try {
-            loginBuffer = await pcmgrFetchBuffer(creds);
-        } catch (error: any) {
-            log.warn('pcmgr FetchBuffer failed', {
-                accountId: creds.accountId,
-                loginKeyLength: creds.loginKey.length,
-                guid: creds.clientGuid.slice(0, 8),
-                error: error?.message || String(error),
-            });
-            throw error;
+        if (response.status !== 200) {
+            const summary = summarizeCallbackErrorBody(response.body);
+            throw new Error(summary
+                ? `LDPlayer buffer request failed (HTTP ${response.status}: ${summary})`
+                : `LDPlayer buffer request failed (HTTP ${response.status})`);
         }
+        const data = JSON.parse(response.body.toString('utf8')) as { code?: number; data?: string };
+        if (data.code !== 200 || typeof data.data !== 'string' || !data.data.trim()) {
+            throw new Error(`LDPlayer buffer rejected: code=${data.code}`);
+        }
+        const loginBuffer = data.data.trim();
+        // 校验 ticket 结构与渠道归属（protobuf field 3 = 雷电 appid）
+        const decoded = Buffer.from(loginBuffer, 'base64');
+        const fields = parsePbFields(decoded);
+        const ticket = fields.get(1);
+        const device = fields.get(2);
+        const host = fields.get(3);
+        if (!ticket || !ticket.length || !device || !device.length || host?.toString('utf8') !== LDPLAYER_OAUTH_APP_ID) {
+            throw new Error('LDPlayer ticket provider mismatch');
+        }
+        // openid 由 buffer 的 ticket 派生（SHA-256 前 16 字节 hex，对齐上游 BufferIdentity）
+        const openid = crypto.createHash('sha256').update(ticket).digest('hex').slice(0, 16);
         session.cookies.clear();
-        session.openid = creds.openid || pcmgrIdentity(creds);
-        session.nickname = creds.nickname;
+        session.openid = `ldplayer:${openid}`;
         session.loginBuffer = loginBuffer;
-        session.pcmgrCredentials = creds;
         return { openid: session.openid, loginBuffer };
     }
 
