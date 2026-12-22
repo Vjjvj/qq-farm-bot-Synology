@@ -203,27 +203,31 @@ jobs:
           # 只把解出来的 node 存进缓存，tar.gz 与 SHASUMS 是下载中间物（build.sh 见到 bin/node 就跳过下载）
           rm -f .spk-cache/*.tar.gz .spk-cache/SHASUMS256-*.txt
 
-      # 本版亮点：fork 独有（群晖版独有或先于上游）的提交摘要。
+      # 本版亮点：fork 独有（群晖版独有或先于上游）的功能性改动。
       # 只在 x86_64（实机验证架构、首个构建矩阵）上生成一次，发布作业读取。
+      # 只收 feat 与有实际内容的 fix，排除 docs/CI/中间过程噪音。
       - name: 生成发版亮点
         if: ${{ matrix.spk_arch == 'x86_64' }}
         env:
           UPSTREAM_REPO: Maksim-venus/qq-farm-bot-fnos
         run: |
           set -euo pipefail
-          # 与上游对比，取本仓库独有且非合并/docs 同步的提交标题
+          # 与上游对比，取本仓库独有提交标题
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git" 2>/dev/null || true
           git fetch upstream master --quiet
+          git log --no-merges --format='%s' "upstream/master..HEAD" -- \
+            core/src/services/wx-login core/src/services/wx-login/ \
+            core/src/controllers/admin/wx-login-routes.ts web/src/components/AccountModal.vue \
+            core/tools/diagnose-*.js synology/build.sh \
+            > release-highlights-raw.md || true
+          # 只留功能行：feat 全收；fix 去掉文案微调类噪音；排除已撤销的 pcmgr 中间过程
           {
-            git log --no-merges --format='- %s' "upstream/master..HEAD" -- \
-              core/src/services/wx-login core/src/services/wx-login/ \
-              core/src/services/qbbrowser-protocol.ts core/src/services/wx-login/qbbrowser-protocol.ts \
-              core/src/controllers/admin/wx-login-routes.ts web/src/components/AccountModal.vue \
-              core/tools/diagnose-*.js synology/ .github/workflows/build-spk.yml \
-              | grep -v -E '^- (docs: 同步上游|Merge )' | grep -v -E 'pcmgr' || true
-          } > release-highlights.md
-          # 控制篇幅：最多 12 行
-          head -12 release-highlights.md > release-highlights.tmp && mv release-highlights.tmp release-highlights.md
+            grep -E '^feat' release-highlights-raw.md | sed 's/^feat([^)]*): //' || true
+            grep -E '^fix' release-highlights-raw.md | sed 's/^fix([^)]*): //' \
+              | grep -v -E '说明改为|补提交' || true
+          } | grep -v -E 'pcmgr' > release-highlights.md || true
+          # 控制篇幅：最多 8 行
+          head -8 release-highlights.md > release-highlights.tmp && mv release-highlights.tmp release-highlights.md
           if [ -s release-highlights.md ]; then cp release-highlights.md dist/; cat release-highlights.md; else echo "（本版无群晖独有改动）" > dist/release-highlights.md; fi
 
       - uses: actions/upload-artifact@v4
