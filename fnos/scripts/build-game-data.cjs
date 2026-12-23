@@ -133,6 +133,16 @@ function firstSellPrice(item) {
     return null;
 }
 
+/** 清理 Cocos 富文本标签（如 <color=...>、<br/>、<b>），先去标签再截断，避免页面出现原始标签或残缺标签。 */
+function cleanRichTextDesc(raw, maxLen = 140) {
+    const plain = String(raw || '')
+        .replace(/<br\s*\/?>/gi, ' ')
+        .replace(/<\/?(?:color(?:\s*=\s*[^>]*)?|b|i|u|size(?:\s*=\s*[^>]*)?|outline(?:\s*=\s*[^>]*)?)>/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return plain.length > maxLen ? `${plain.slice(0, maxLen)}…` : plain;
+}
+
 /** 网页用的精简表。 */
 function buildBrowseData(data, iconIds) {
     const items = new Map(data['ItemInfo.json'].map(it => [Number(it.id), it]));
@@ -152,7 +162,7 @@ function buildBrowseData(data, iconIds) {
     });
     const itemList = data['ItemInfo.json'].map(it => ({
         id: it.id, name: it.name, type: it.type, level: Number(it.level) || 0, rarity: Number(it.rarity) || 0,
-        price: firstSellPrice(it), icon: iconIds.has(Number(it.id)) ? Number(it.id) : 0, desc: String(it.desc || '').slice(0, 120),
+        price: firstSellPrice(it), icon: iconIds.has(Number(it.id)) ? Number(it.id) : 0, desc: cleanRichTextDesc(it.desc),
     }));
     return { crops, items: itemList };
 }
