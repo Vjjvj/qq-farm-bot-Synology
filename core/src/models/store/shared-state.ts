@@ -148,6 +148,7 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
     autoAcceptHarvestStealHarvest: 8,
     autoAcceptHarvestStealSteal: 1,
     travelAuto: true,
+    snowWishAuto: true,
     travelDepart: { autoDepart: true, foodId: 0, gearId: -1, petId: 0, autoInvite: false, inviteMaxCount: 5, autoBuyFood: true, autoBuyFoodGoodsId: 0 },
 };
 
@@ -382,6 +383,7 @@ function cloneAccountConfig(base: Partial<AccountConfig> = DEFAULT_ACCOUNT_CONFI
             ? { fnosSolar: require('../../services/fnos-solar-auto').normalizeFnosSolar(base.fnosSolar) }
             : {}),
         travelAuto: base.travelAuto !== false,
+        snowWishAuto: base.snowWishAuto !== false,
         travelDepart: require('../../services/travel-activity').normalizeTravelDepart(base.travelDepart),
     };
 }
@@ -587,6 +589,9 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
     if (src.travelAuto !== undefined && src.travelAuto !== null) {
         cfg.travelAuto = !!src.travelAuto;
     }
+    if (src.snowWishAuto !== undefined && src.snowWishAuto !== null) {
+        cfg.snowWishAuto = !!src.snowWishAuto;
+    }
     if (src.travelDepart !== undefined && src.travelDepart !== null) {
         cfg.travelDepart = require('../../services/travel-activity').normalizeTravelDepart(src.travelDepart, cfg.travelDepart);
     }
@@ -613,6 +618,7 @@ accountFallbackConfig = {
     fnosRanch: require('../../services/ranch/fnos-ranch').normalizeFnosRanch(undefined), // 2026-11-16
     fnosGrassLands: require('../../services/farm/fnos-grass-lands').normalizeFnosGrassLands(undefined), // 2026-11-16
     travelAuto: true,
+    snowWishAuto: true,
     travelDepart: { autoDepart: true, foodId: 0, gearId: -1, petId: 0, autoInvite: false, inviteMaxCount: 5, autoBuyFood: true, autoBuyFoodGoodsId: 0 },
 };
 

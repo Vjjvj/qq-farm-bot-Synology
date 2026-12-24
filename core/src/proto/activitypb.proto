@@ -122,11 +122,21 @@ message WeatherResearchData {
     WeatherResearchTrack track = 1;
 }
 
+message ActivityBodyWish {
+    int64 total_wish_count = 1;
+    int64 special_progress = 2;
+    repeated int64 owned_goods = 3 [packed = true];
+    bool skip_anim = 4;
+    bool settle_shown = 5;
+    int64 daily_wish_count = 6;
+}
+
 message ActivityData {
     ActivityBodyMilkTea milk_tea = 121;
     ActivityBodyGrowthFund growth_fund = 122;
     ActivityBodyWishSign wish_sign = 119;
     ActivityBodyShareReward share_reward = 120;
+    ActivityBodyWish wish = 133;
     ActivityContent activity = 1;
     repeated ActivityData children = 2;
     StarSandGoodsList catalog = 102;

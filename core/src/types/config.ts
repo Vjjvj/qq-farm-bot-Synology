@@ -167,6 +167,8 @@ export interface AccountConfig {
   fnosSolar?: import('../services/fnos-solar-auto').FnosSolarConfig;
   /** 川蜀纪行：自动领取初始道具、放置物品旅行、领取通行证。缺省 true */
   travelAuto?: boolean;
+  /** 雪乡围炉：自动领取免费/福气值达标奖励（绝不自动花钻石或祈愿）。缺省 true */
+  snowWishAuto?: boolean;
   /** 宠物旅行：自动出发、携带物品、选宠与自动同行邀请配置 */
   travelDepart?: { autoDepart: boolean; foodId: number; gearId: number; petId: number; autoInvite: boolean; inviteMaxCount: number; autoBuyFood?: boolean; autoBuyFoodGoodsId?: number };
 }

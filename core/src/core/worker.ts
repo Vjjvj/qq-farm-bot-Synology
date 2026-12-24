@@ -820,6 +820,7 @@ function startBusinessLoops(): void {
     require('../services/fnos-solar-auto').startFnosSolarAuto(workerScheduler, runExclusiveAutomationTask);
     require('../services/fnos-qiongniang-activity').startFnosQiongniang(workerScheduler, runExclusiveAutomationTask);
     require('../services/travel-activity').startTravelAuto(workerScheduler, runExclusiveAutomationTask);
+    require('../services/snow-wish-activity').startSnowWish(workerScheduler, runExclusiveAutomationTask);
     require('../services/rare-seed-shop').startRareSeedAuto(workerScheduler, runExclusiveAutomationTask);
     require('../services/dog-food-auto').startDogFoodAuto(workerScheduler, runExclusiveAutomationTask);
 }
@@ -1538,6 +1539,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'getTravelActivityStatus':
                     result = await require('../services/travel-activity').getTravelActivityStatus();
+                    break;
+                case 'getSnowWishStatus':
+                    result = await require('../services/snow-wish-activity').getSnowWishStatus();
+                    break;
+                case 'claimSnowWishRewards':
+                    result = await require('../services/snow-wish-activity').claimSnowWishRewards('manual');
                     break;
                 case 'departTravel':
                     result = await require('../services/travel-activity').departTravelManually(args[0] || {});

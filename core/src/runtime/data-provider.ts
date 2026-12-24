@@ -249,6 +249,8 @@ function createDataProvider(options: DataProviderOptions) {
         claimSolarTerm: (accountRef: string, termId: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimSolarTerm', termId),
         getCurrentQingMeiActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getCurrentQingMeiActivity'),
         getTravelActivityStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelActivityStatus'),
+        getSnowWishStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getSnowWishStatus'),
+        claimSnowWishRewards: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimSnowWishRewards'),
         departTravel: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'departTravel', payload),
         inviteTravel: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'inviteTravel', payload),
         buyTravelGoods: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'buyTravelGoods', payload),
@@ -386,6 +388,7 @@ function createDataProvider(options: DataProviderOptions) {
                 'fnosGrassLands', // 2026-11-16 最后 X 块地只种牧草
                 'fnosSolar', // 2026-12-10 节令日历（农场自动控制）
                 'travelAuto',
+                'snowWishAuto',
                 'travelDepart',
                 'friendRabbitTargetGids',
             ]) {

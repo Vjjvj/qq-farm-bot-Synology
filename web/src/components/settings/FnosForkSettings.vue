@@ -39,9 +39,10 @@ const friendsLoading = ref(false)
 const altSaving = ref(false)
 const manualGid = ref<string | number>('')
 
-// 活动设置：琼酿换万金（自动领取 / 自动酿造）、川蜀纪行、牧歌初启、以薯换福
+// 活动设置：琼酿换万金（自动领取 / 自动酿造）、川蜀纪行、雪乡围炉、牧歌初启、以薯换福
 const qiongniang = ref(fnosNormalizeQiongniangAuto(null))
 const travelAuto = ref(true)
+const snowWishAuto = ref(true)
 const ranchActivity = ref(fnosNormalizeRanch(null))
 const activityLoading = ref(false)
 const activitySaving = ref(false)
@@ -62,6 +63,7 @@ async function loadActivity() {
     const data = res.data.data || {}
     qiongniang.value = fnosNormalizeQiongniangAuto(data.fnosQiongniangAuto)
     travelAuto.value = data.travelAuto !== false
+    snowWishAuto.value = data.snowWishAuto !== false
     ranchActivity.value = fnosNormalizeRanch(data.fnosRanch)
   }
   catch (e: any) {
@@ -84,6 +86,7 @@ async function saveActivity() {
     const res = await api.post('/api/settings/save', {
       fnosQiongniangAuto: qn,
       travelAuto: !!travelAuto.value,
+      snowWishAuto: !!snowWishAuto.value,
       fnosRanch: {
         mugeAutoClaim: !!ranchActivity.value.mugeAutoClaim,
         yishuAutoClaimSeed: !!ranchActivity.value.yishuAutoClaimSeed,
@@ -336,6 +339,27 @@ onMounted(() => {
           <div class="fnos-fork-card__body">
             <div class="fnos-setting-item">
               <BaseSwitch v-model="travelAuto" label="川蜀纪行自动控制" />
+            </div>
+          </div>
+        </section>
+
+        <section class="fnos-fork-card farm-card rounded-2xl p-4" data-testid="snow-wish-auto">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-900/25 dark:text-sky-400">
+              <span class="i-carbon-snow text-xl" />
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                雪乡围炉
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
+                每 30 分钟自动巡检一次，自动领取有福同享福气值档位与每日免费奖励；绝不自动花钻石购券、不自动祈愿、不自动消耗星尘。
+              </p>
+            </div>
+          </div>
+          <div class="fnos-fork-card__body">
+            <div class="fnos-setting-item">
+              <BaseSwitch v-model="snowWishAuto" label="雪乡围炉自动领取" />
             </div>
           </div>
         </section>
