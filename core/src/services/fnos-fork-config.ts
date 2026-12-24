@@ -107,6 +107,7 @@ function onWorkerConfigApplied(): void {
     try { require('./friend/fnos-alt-coop').resetFnosAltCoopRuntime(); } catch { /* ignore */ }
     try { require('./ranch/fnos-ranch').invalidateRelatedCache?.(); } catch { /* ignore */ }
     try { require('./snow-wish-activity').onSnowWishConfigChanged?.(); } catch { /* ignore */ }
+    try { require('./fnos-auto-disguise').onFnosAutoDisguiseConfigChanged?.(); } catch { /* ignore */ }
 }
 
 function resetFnosForkStatusLog(): void {

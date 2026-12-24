@@ -251,6 +251,7 @@ function createDataProvider(options: DataProviderOptions) {
         getTravelActivityStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelActivityStatus'),
         getSnowWishStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getSnowWishStatus'),
         claimSnowWishRewards: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimSnowWishRewards'),
+        runAutoDisguise: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'runAutoDisguise'),
         departTravel: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'departTravel', payload),
         inviteTravel: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'inviteTravel', payload),
         buyTravelGoods: (accountRef: string, payload: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'buyTravelGoods', payload),
@@ -389,6 +390,7 @@ function createDataProvider(options: DataProviderOptions) {
                 'fnosSolar', // 2026-12-10 节令日历（农场自动控制）
                 'travelAuto',
                 'snowWishAuto',
+                'fnosAutoDisguise',
                 'travelDepart',
                 'friendRabbitTargetGids',
             ]) {
@@ -479,10 +481,10 @@ function createDataProvider(options: DataProviderOptions) {
             data.accounts.forEach((a: any) => {
                 const worker = workers[a.id];
                 a.running = !!worker;
-                if (worker && worker.status && worker.status.status && worker.status.status.name) {
+                if (!String(a.nick || '').trim() && worker && worker.status && worker.status.status && worker.status.status.name) {
                     a.nick = worker.status.status.name;
                 }
-                if (worker && worker.status && worker.status.status && worker.status.status.avatarUrl) {
+                if (!String(a.avatar || '').trim() && worker && worker.status && worker.status.status && worker.status.status.avatarUrl) {
                     a.avatar = worker.status.status.avatarUrl;
                 }
             });

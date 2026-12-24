@@ -140,6 +140,7 @@ function getConfigSnapshot(accountId?: unknown): AccountConfig & { ui: typeof gl
         ...(cfg.fnosSolar ? { fnosSolar: { ...cfg.fnosSolar } } : {}),
         travelAuto: cfg.travelAuto !== false,
         snowWishAuto: cfg.snowWishAuto !== false,
+        fnosAutoDisguise: { ...(cfg.fnosAutoDisguise || require('../../services/fnos-auto-disguise').DEFAULT_FNOS_AUTO_DISGUISE) },
         travelDepart: { ...(cfg.travelDepart || { autoDepart: true, foodId: 0, gearId: -1, petId: 0, autoInvite: false, inviteMaxCount: 5, autoBuyFood: true, autoBuyFoodGoodsId: 0 }) },
         ui: { ...globalConfig.ui },
     } as any;
@@ -401,6 +402,15 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
         next.snowWishAuto = !!cfg.snowWishAuto;
         if ((next.snowWishAuto !== false) !== beforeSnow) {
             try { require('../../services/snow-wish-activity').onSnowWishConfigChanged(); } catch { /* ignore */ }
+        }
+    }
+
+    if (cfg.fnosAutoDisguise !== undefined && cfg.fnosAutoDisguise !== null) {
+        const { normalizeFnosAutoDisguise, onFnosAutoDisguiseConfigChanged } = require('../../services/fnos-auto-disguise');
+        const beforeDisguise = JSON.stringify(next.fnosAutoDisguise || null);
+        next.fnosAutoDisguise = normalizeFnosAutoDisguise(cfg.fnosAutoDisguise, next.fnosAutoDisguise);
+        if (JSON.stringify(next.fnosAutoDisguise) !== beforeDisguise) {
+            try { onFnosAutoDisguiseConfigChanged(); } catch { /* ignore */ }
         }
     }
 

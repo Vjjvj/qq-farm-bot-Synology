@@ -223,13 +223,19 @@ message BatchClientReportFlowReply {
 // ============ 设置展示信息 ============
 message SetDisplayInfoRequest {
     string name = 1;
-    string signature = 2;
-    int32 gender = 3;
-    string avatar_url = 4;
+    string avatar_url = 2;
+    string signature = 3;
+    int32 gender = 5;
+    string remark = 6;
 }
 
 message SetDisplayInfoReply {
-    BasicInfo basic = 1;
+    string name = 1;
+    string avatar_url = 2;
+    string signature = 3;
+    int32 gender = 5;
+    string remark = 6;
+    int32 authorized_status = 8;
 }
 
 // ============ 设置QQ好友推荐授权 ============
