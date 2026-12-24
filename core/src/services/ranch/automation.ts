@@ -576,14 +576,14 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                     const anyWanted = () => Object.keys(FRIEND_CONTROLS).some(wanted) || fnosRanch.friendExtrasEnabled();
                     const statusDecides = () => !wanted('stroke') && !wanted('putMosquito') && !fnosRanch.friendExtrasEnabled();
                     if (anyWanted()) {
-                        const visitOne = async (friend: any): Promise<void> => {
+                        const visitOne = async (friend: any, forceEnter: boolean = false): Promise<boolean> => {
                             const gid = String(friend.gid);
                             const canVisit = () => !getRanchFriendBlacklist(process.env.FARM_ACCOUNT_ID).includes(friend.gid);
                             if (!canVisit() || (friendRetryAt.get(friend.gid) ?? 0) > Date.now()) {
                                 pendingFriend = null;
-                                return;
+                                return false;
                             }
-                            if (pendingFriend?.gid !== gid && statusDecides() && !patrolStatusRefresh.rejected
+                            if (!forceEnter && pendingFriend?.gid !== gid && statusDecides() && !patrolStatusRefresh.rejected
                                 && !patrolStatusRefresh.attempted.has(friend.gid) && Date.now() - friend.statusAtMs > FRIEND_STATUS_FRESH_MS) {
                                 if (Date.now() - patrolStatusRefresh.lastAt < 1000) await randomDelay(500, 1000);
                                 checkpoint(true);
@@ -599,13 +599,14 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                                 markStep();
                                 checkpoint();
                             }
-                            if (!canVisit() || (pendingFriend?.gid !== gid && statusDecides() && Date.now() - friend.statusAtMs <= FRIEND_STATUS_FRESH_MS
+                            if (!canVisit() || (!forceEnter && pendingFriend?.gid !== gid && statusDecides() && Date.now() - friend.statusAtMs <= FRIEND_STATUS_FRESH_MS
                                 && !(wanted('steal') && friend.canSteal) && !(wanted('produceFriend') && friend.canMidwife)
                                 && !(wanted('cleanFriend') && friend.canHelp))) {
                                 pendingFriend = null;
-                                return;
+                                return true;
                             }
                             if (pendingFriend?.gid !== gid) pendingFriend = { gid, progress: {} };
+                            let entered = true;
                             try {
                                 // 大小号规则：不偷大号 / 不帮大号清 / 放蚊子只给大号或不给大小号
                                 const result = await interactions.automateFriend(friend.gid, fnosRanch.wrapFriendWanted(friend.gid, action => wanted(action) && canVisit()), shouldYield, (outcome: any, nickname: string) => {
@@ -625,6 +626,7 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                             } catch (error: any) {
                                 if (error.name !== 'GatewayError' || error.serviceName !== 'gamepb.visitpb.VisitService'
                                     || error.methodName !== 'EnterHomestead') throw error;
+                                entered = false;
                                 markStep();
                                 friendRetryAt.set(friend.gid, Date.now() + FRIEND_ENTRY_RETRY_MS);
                                 // 仅在服务端明确给出非好友原因时请求主进程持久化。
@@ -634,6 +636,7 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                                 }
                             }
                             pendingFriend = null;
+                            return entered;
                         };
                         // 2026-11-17 好友时间表：先去到点的好友牧场（不占每轮 3 位的名额）；小号补牧草时大号排最前
                         if (!anyWanted()) fnosDueRanch.length = 0;
@@ -649,7 +652,7 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                                 if (pendingFriend?.gid !== String(friend.gid)) {
                                     log('牧场', `按时间表前往 ${friend.name || dueItem.name}（预计可偷 ${require('../fnos-timetable').formatClock(dueItem.at)}）`, { module: 'ranch', event: 'fnos好友牧场', result: 'timetable', friendGid: dueItem.gid });
                                 }
-                                await visitOne(friend);
+                                await visitOne(friend, true);
                             }
                             fnosDueRanch.shift();
                         }
@@ -668,9 +671,8 @@ async function run(options: { farmDeadline?: () => number; sliceMs?: number; can
                                 const friend = friends.find((row: any) => Number(row.gid) === gid);
                                 if (fnosRanchProbeQueue[0] === gid) fnosRanchProbeQueue.shift();
                                 if (!friend) { pendingFriend = null; continue; }
-                                const before = steps;
-                                await visitOne(friend);
-                                if (steps === before) tt.noteRanchProbeFailed(gid); // 进不去：1 小时内不再探
+                                const entered = await visitOne(friend, true);
+                                if (!entered) tt.noteRanchProbeFailed(gid); // 进不去：1 小时内不再探
                                 const pace = tt.nextPageTurn();
                                 await sleep(pace.gapMs);
                                 if (pace.restMs > 0 && fnosRanchProbeQueue.length) {

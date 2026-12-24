@@ -193,10 +193,13 @@ function nextWakeAt(input: {
     if (state.turn === 'farm') {
         const friendPending = input.friendActive && (input.friendBusy || input.nextFriendRunAt <= input.nowMs);
         const roundDone = farmRoundDone(input.friendActive, friendPending);
+        const leaveAt = roundDone && input.ranchHasWork !== false
+            ? Math.max(input.ranchDue ? input.nowMs : input.ranchNextRunAt, state.since + MIN_DWELL_MS)
+            : inf;
         return Math.min(
             input.farmBusy ? inf : Math.min(input.nextFarmRunAt, pos(input.farmTimedAt)),
             input.friendBusy || !input.friendActive ? inf : input.nextFriendRunAt,
-            roundDone && input.ranchHasWork !== false ? Math.max(input.ranchDue ? input.nowMs : input.ranchNextRunAt, state.since + MIN_DWELL_MS) : inf,
+            leaveAt <= input.nowMs && state.holdSince > 0 ? input.nowMs + 5000 : leaveAt,
             pos(input.ranchTimedAt),
             friendTimed,
         );

@@ -396,6 +396,20 @@ function normalizeTravelDepart(input: any, fallback: any = DEFAULT_TRAVEL_DEPART
     };
 }
 
+/** 金币食物商品白名单（2026-12-21 抓包）：价格 10000 金币。其余 30004/30008/30012/30016/30020 标价 20，为非金币商品。 */
+const GOLD_FOOD_GOODS: Array<{ goodsId: number; itemId: number; unlockLevel: number }> = [
+    { goodsId: 30001, itemId: 8010011, unlockLevel: 1 },  // 宠物香肠
+    { goodsId: 30005, itemId: 8010021, unlockLevel: 6 },  // 红薯干
+    { goodsId: 30009, itemId: 8010031, unlockLevel: 11 }, // 大鸡腿
+    { goodsId: 30013, itemId: 8010041, unlockLevel: 16 }, // 奶酪
+    { goodsId: 30017, itemId: 8010051, unlockLevel: 21 }, // 肉干
+];
+const GOLD_FOOD_GOODS_IDS = new Set(GOLD_FOOD_GOODS.map(g => g.goodsId));
+
+let activeScheduler: any = null;
+let activeTick: (() => Promise<any>) | null = null;
+let activeFollowTick: (() => Promise<any>) | null = null;
+
 function normalizeAutoBuyGoodsId(value: unknown, fallback: unknown): number {
     const pick = (v: unknown) => {
         if (v === undefined || v === null || v === '') return null;
@@ -887,7 +901,11 @@ async function runTravelTick(nowMs: number = Date.now(), options: { force?: bool
         }
 
         if (foodMissing) {
-            // 没有可用食物：确认有可出发的宠物后，再尝试自动购买金币食物（避免没宠物时白花钱）
+            if (departCfg.gearId > 0 && bagCount(info?.bag, departCfg.gearId) <= 0) {
+                logOnce(`川蜀纪行：指定的玩具 ${itemName(departCfg.gearId)} 已用完，暂不自动购买食物或出发`, { result: 'skip' });
+                return result;
+            }
+            // 没有可用食物：确认有可出发的宠物且指定玩具未缺货后，再尝试自动购买金币食物（避免白花钱）
             const boughtInfo = await tryAutoBuyFood(info, departCfg, nowMs);
             const retry = boughtInfo ? chooseAutoItems(boughtInfo?.bag, departCfg) : null;
             if (!retry || retry.missing) {
@@ -954,9 +972,6 @@ async function runTravelTick(nowMs: number = Date.now(), options: { force?: bool
     }
 }
 
-let activeScheduler: any = null;
-let activeTick: (() => Promise<any>) | null = null;
-let activeFollowTick: (() => Promise<any>) | null = null;
 
 function startTravelAuto(scheduler: any, runExclusive: (name: string, fn: () => Promise<any>) => Promise<any>): void {
     rt.lastLog = '';
@@ -1433,16 +1448,6 @@ const GOLD_FOOD_MAX_PRICE = 100000; // 金币食物价格上限（抓包均为 1
 const MAX_BUY_COUNT = 99;
 const BUY_FOOD_FAIL_COOLDOWN_MS = 10 * 60 * 1000;
 
-/** 金币食物商品白名单（2026-12-21 抓包）：价格 10000 金币。其余 30004/30008/30012/30016/30020 标价 20，为非金币商品。 */
-const GOLD_FOOD_GOODS: Array<{ goodsId: number; itemId: number; unlockLevel: number }> = [
-    { goodsId: 30001, itemId: 8010011, unlockLevel: 1 },  // 宠物香肠
-    { goodsId: 30005, itemId: 8010021, unlockLevel: 6 },  // 红薯干
-    { goodsId: 30009, itemId: 8010031, unlockLevel: 11 }, // 大鸡腿
-    { goodsId: 30013, itemId: 8010041, unlockLevel: 16 }, // 奶酪
-    { goodsId: 30017, itemId: 8010051, unlockLevel: 21 }, // 肉干
-];
-const GOLD_FOOD_GOODS_IDS = new Set(GOLD_FOOD_GOODS.map(g => g.goodsId));
-
 function isGoldFoodGoodsId(goodsId: number): boolean {
     return GOLD_FOOD_GOODS_IDS.has(Number(goodsId));
 }
@@ -1513,9 +1518,7 @@ function chooseAutoBuyGoods(info: any, cfg: { foodId: number; autoBuyFoodGoodsId
     const highest = byLevelDesc[0] || goods.find(g => g.goodsId === 30001) || null;
     if (cfg.foodId > 0) {
         const wanted = goldGoodsForFoodItem(cfg.foodId);
-        const hit = wanted > 0 ? goods.find(g => g.goodsId === wanted) : null;
-        if (hit) return hit;
-        return highest;
+        return wanted > 0 ? (goods.find(g => g.goodsId === wanted) || null) : null;
     }
     if (cfg.autoBuyFoodGoodsId > 0) {
         const hit = goods.find(g => g.goodsId === cfg.autoBuyFoodGoodsId);
@@ -1543,7 +1546,12 @@ async function tryAutoBuyFood(info: any, cfg: any, nowMs: number): Promise<any |
     }
     const goods = chooseAutoBuyGoods(info, cfg);
     if (!goods) {
-        logOnce('川蜀纪行：背包无可用食物，且旅行商店没有已解锁的金币食物可购买，暂不自动出发', { result: 'skip' });
+        logOnce(
+            cfg.foodId > 0
+                ? `川蜀纪行：指定的食物 ${itemName(cfg.foodId)} 尚未在旅行商店解锁，暂不自动购买`
+                : '川蜀纪行：背包无可用食物，且旅行商店没有已解锁的金币食物可购买，暂不自动出发',
+            { result: 'skip' },
+        );
         return null;
     }
     if (!isGoldFoodGoodsId(goods.goodsId) || !goods.goldFood || !goods.unlocked) return null;

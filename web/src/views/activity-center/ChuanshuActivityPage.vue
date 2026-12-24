@@ -70,6 +70,15 @@ interface TravelCardBook { bookId: number, cards: TravelCardBookCard[], collecte
 interface TravelDiaryReward { type: number, kind: string, itemId: number, name: string, count: number }
 interface TravelDiary { id: number, time: number | null, dateText: string, weather: string, content: string, areaName: string, spotName: string, petId: number, petName: string, companionName: string, rewards: TravelDiaryReward[] }
 
+const emit = defineEmits<{ back: [] }>()
+const accountStore = useAccountStore()
+const { currentAccountId } = storeToRefs(accountStore)
+const status = ref<ChuanshuStatus | null>(null)
+const loading = ref(false)
+const error = ref('')
+let sequence = 0
+const toast = useToastStore()
+
 const explorerLevel = computed(() => status.value?.travel?.explorerLevel || null)
 const shopGoods = computed(() => status.value?.travel?.shop || [])
 const travelMap = computed(() => status.value?.travel?.map || null)
@@ -227,15 +236,6 @@ function diaryPlace(diary: TravelDiary): string {
 function diaryRewardText(reward: TravelDiaryReward): string {
   return reward.type === 5 ? `探险经验 +${reward.count}` : `${reward.name} ×${reward.count}`
 }
-
-const emit = defineEmits<{ back: [] }>()
-const accountStore = useAccountStore()
-const { currentAccountId } = storeToRefs(accountStore)
-const status = ref<ChuanshuStatus | null>(null)
-const loading = ref(false)
-const error = ref('')
-let sequence = 0
-const toast = useToastStore()
 
 // 手动出发：选择携带的食物（必选）与玩具（0 = 不带）
 const manualFoodId = ref<number>(0)

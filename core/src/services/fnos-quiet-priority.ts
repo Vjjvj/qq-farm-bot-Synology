@@ -258,6 +258,7 @@ function endIdle(reason: string): void {
     if (idleUntil <= 0) return;
     idleUntil = 0;
     idleEpoch += 1;
+    try { require('./fnos-turns').resetTurns(); } catch { /* ignore */ }
     logInfo(`空闲静默结束（${reason}），恢复巡田和好友巡查`, { result: 'resume', reason });
 }
 
@@ -271,8 +272,8 @@ function formatRemain(ms: number): string {
 
 /** 自家下一块作物成熟时间（毫秒）；小号留给大号时返回 0（不抢点）。 */
 function ownPriorityMatureAt(nowMs: number = Date.now()): number {
-    const { quiet } = readConfigs();
-    if (!quiet.ownHarvestFirst || lastFarm.altHolding) return 0;
+    const { quiet, alt } = readConfigs();
+    if (!quiet.ownHarvestFirst || isAltHoldingForMaster(alt)) return 0;
     const at = lastFarm.nextMatureAtMs;
     // 成熟后 8 秒还没有新的巡田记录，说明这一轮已经错过或失败了，交回常规间隔
     if (!(at > 0) || nowMs > at + OWN_YIELD_AFTER_MS) return 0;
@@ -350,7 +351,7 @@ function isFriendActive(auto: any, alt: any): boolean {
  */
 function adjustUnifiedSchedule(input: {
     nowMs: number; nextFarmRunAt: number; nextFriendRunAt: number;
-    farmBusy: boolean; friendBusy: boolean; auto: any;
+    farmBusy: boolean; friendBusy: boolean; ranchBusy?: boolean; ranchIdle?: boolean; nextRanchWakeAtMs?: number; auto: any;
 }): { nextFarmRunAt: number; nextFriendRunAt: number } {
     const now = input.nowMs;
     let nextFarmRunAt = input.nextFarmRunAt;
@@ -366,19 +367,22 @@ function adjustUnifiedSchedule(input: {
         return { nextFarmRunAt: now, nextFriendRunAt: now };
     }
 
-    if (quiet.idleKeepaliveOnly && !input.farmBusy && !input.friendBusy) {
+    if (quiet.idleKeepaliveOnly && !input.farmBusy && !input.friendBusy && !input.ranchBusy && input.ranchIdle !== false) {
         const farmActive = isFarmActive();
         const friendActive = isFriendActive(input.auto, alt);
         const farmFresh = lastFarm.epoch === idleEpoch && now - lastFarm.atMs <= ROUND_FRESH_MS;
         const friendFresh = lastFriend.epoch === idleEpoch;
         const farmIdle = !farmActive || (farmFresh && !lastFarm.hadWork);
         const friendIdle = !friendActive || (friendFresh && lastFriend.visits === 0);
+        const farmMature = farmActive && lastFarm.nextMatureAtMs > now ? lastFarm.nextMatureAtMs : 0;
+        const ranchWake = Number(input.nextRanchWakeAtMs) > now ? Number(input.nextRanchWakeAtMs) : 0;
+        const earliestWake = farmMature && ranchWake ? Math.min(farmMature, ranchWake) : (farmMature || ranchWake);
         const until = planIdleUntil({
             enabled: true,
             nowMs: now,
             farmIdle,
             friendIdle,
-            nextOwnMatureAtMs: farmActive && lastFarm.nextMatureAtMs > now ? lastFarm.nextMatureAtMs : 0,
+            nextOwnMatureAtMs: earliestWake,
             altHeldCount: farmActive ? lastFarm.altHeld : 0,
             minMinutes: quiet.idleMinMinutes,
             maxMinutes: quiet.idleMaxMinutes,

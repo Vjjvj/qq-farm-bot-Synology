@@ -548,10 +548,11 @@ async function runFriendTimetableTick(auto: any): Promise<void> {
     const generation = runtimeGeneration;
     friendTaskRunning = true;
     try {
+        const beforeDue = Number(fnosTimetable().farmDueTime()) || 0;
         await runWithRequestClass('friend', () => checkFriends({ fnosTimetable: true }));
-        // 这次没取走到点的好友（静默时段 / 正在巡查 / 规则过滤）：1 分钟内不再插队
+        // 这次没消费掉最早到点的好友（静默时段 / 正在巡查 / 规则过滤）：1 分钟内不再插队；若已消费首批 5 位且仍有后续到点好友则不推迟
         const left = Number(fnosTimetable().farmDueTime()) || 0;
-        if (left > 0 && left <= Date.now()) fnosFriendTimedHoldUntil = Date.now() + 60_000;
+        if (left > 0 && left <= Date.now() && left === beforeDue) fnosFriendTimedHoldUntil = Date.now() + 60_000;
     } catch (e: any) {
         log('系统', `好友时间表任务执行失败: ${e.message}`, { module: 'system', event: '好友统一任务', result: 'error' });
     } finally {
@@ -604,7 +605,8 @@ async function runUnifiedTick(): Promise<void> {
         dueFriend = now >= nextFriendRunAt;
     }
     const dueFriendTimed = allow.friendInsert && !friendTaskRunning;
-    if (!dueFarm && !dueFriend && !dueFriendTimed && !(allow.ranch && (now >= ranchNextRunAt() || ranchTimedDue))) return;
+    const dueFriendProbe = fnosProbeWanted && allow.friend && !friendTaskRunning;
+    if (!dueFarm && !dueFriend && !dueFriendTimed && !dueFriendProbe && !(allow.ranch && (now >= ranchNextRunAt() || ranchTimedDue))) return;
 
     const auto = getAutomation();
     // 好友按单次访问持锁，等待间隔不阻塞后续农场巡查。
@@ -641,7 +643,12 @@ function scheduleUnifiedNextTick(): void {
     const now = Date.now();
     // 自己收菜优先（成熟时精确巡田、好友让路）/ 空闲时只保留心跳（静默到点再巡）
     try {
-        const adjusted = fnosQuietPriority().adjustUnifiedSchedule({ nowMs: now, nextFarmRunAt, nextFriendRunAt, farmBusy: farmTaskRunning, friendBusy: friendTaskRunning, auto: getAutomation() });
+        const ranchState = ranchAutomation.getRoutineState();
+        const ranchIdle = !fnosRanchHasWork() || !!ranchState.doneToday;
+        const adjusted = fnosQuietPriority().adjustUnifiedSchedule({
+            nowMs: now, nextFarmRunAt, nextFriendRunAt, farmBusy: farmTaskRunning, friendBusy: friendTaskRunning,
+            ranchBusy: ranchRoutineQueued, ranchIdle, nextRanchWakeAtMs: fnosRanchTimedAt(), auto: getAutomation(),
+        });
         nextFarmRunAt = adjusted.nextFarmRunAt;
         nextFriendRunAt = adjusted.nextFriendRunAt;
     } catch { /* ignore */ }

@@ -207,9 +207,11 @@ function applyRanch(state: TimetableState, gid: number, name: string, ranches: a
     return e.readyAt;
 }
 
-function farmDueAt(e: FarmEntry): { at: number; kind: 'steal' | 'help' } | null {
-    const ripe = e.ripeAt > 0 ? e.ripeAt + FRIEND_ARRIVE_AFTER_MS : 0;
-    const help = e.helpAt > 0 ? e.helpAt + FRIEND_ARRIVE_AFTER_MS : 0;
+function farmDueAt(e: FarmEntry, opts: { allowSteal?: boolean; allowHelp?: boolean } = {}): { at: number; kind: 'steal' | 'help' } | null {
+    const allowSteal = opts.allowSteal !== false;
+    const allowHelp = opts.allowHelp !== false;
+    const ripe = allowSteal && e.ripeAt > 0 ? e.ripeAt + FRIEND_ARRIVE_AFTER_MS : 0;
+    const help = allowHelp && e.helpAt > 0 ? e.helpAt + FRIEND_ARRIVE_AFTER_MS : 0;
     if (!ripe && !help) return null;
     // 偷优先：两个都有时取较早的；同时到点按「偷」记
     if (ripe && (!help || ripe <= help)) return { at: Math.max(ripe, e.visitedAt + REVISIT_GAP_MS), kind: 'steal' };
@@ -217,12 +219,12 @@ function farmDueAt(e: FarmEntry): { at: number; kind: 'steal' | 'help' } | null 
 }
 
 /** 现在到点要去的好友农场（偷优先，其次按时间），最多 limit 位；exclude 里的跳过（黑名单 / 自己）。 */
-function listDueFarm(state: TimetableState, nowMs: number, limit: number = MAX_DUE_PER_BATCH, exclude: Set<number> = new Set()): DueTarget[] {
+function listDueFarm(state: TimetableState, nowMs: number, limit: number = MAX_DUE_PER_BATCH, exclude: Set<number> = new Set(), opts: { allowSteal?: boolean; allowHelp?: boolean } = {}): DueTarget[] {
     const out: DueTarget[] = [];
     for (const [key, e] of Object.entries(state.farm)) {
         const gid = Number(key);
         if (exclude.has(gid)) continue;
-        const due = farmDueAt(e);
+        const due = farmDueAt(e, opts);
         if (!due || due.at > nowMs) continue;
         // 偷：成熟时间已过；帮：需要帮忙时间已过
         out.push({ gid, name: e.name || `GID:${gid}`, kind: due.kind, at: due.kind === 'steal' ? e.ripeAt : e.helpAt });
@@ -231,11 +233,11 @@ function listDueFarm(state: TimetableState, nowMs: number, limit: number = MAX_D
     return out.slice(0, Math.max(0, limit));
 }
 
-function nextFarmDueAt(state: TimetableState, exclude: Set<number> = new Set()): number {
+function nextFarmDueAt(state: TimetableState, exclude: Set<number> = new Set(), opts: { allowSteal?: boolean; allowHelp?: boolean } = {}): number {
     let best = 0;
     for (const [key, e] of Object.entries(state.farm)) {
         if (exclude.has(Number(key))) continue;
-        const due = farmDueAt(e);
+        const due = farmDueAt(e, opts);
         if (due && (best === 0 || due.at < best)) best = due.at;
     }
     return best;
@@ -512,11 +514,21 @@ function noteRanch(gid: any, name: string, ranches: any[]): void {
     scheduleSave();
 }
 
+function farmFriendDueFilter(): { allowSteal: boolean; allowHelp: boolean } {
+    try {
+        const auto = require('../models/store').getAutomation();
+        if (auto && typeof auto === 'object') {
+            return { allowSteal: !!auto.friend_steal, allowHelp: !!auto.friend_help };
+        }
+    } catch { /* ignore */ }
+    return { allowSteal: true, allowHelp: true };
+}
+
 /** 取出到点的好友农场并标记出发（去重）。时间表关着返回空。 */
 function takeDueFarm(nowMs: number = Date.now(), limit: number = MAX_DUE_PER_BATCH): DueTarget[] {
     if (!isEnabled()) return [];
     const s = current();
-    const due = listDueFarm(s, nowMs, limit, blacklistSet());
+    const due = listDueFarm(s, nowMs, limit, blacklistSet(), farmFriendDueFilter());
     for (const t of due) markFarmVisiting(s, t.gid, nowMs, t.kind);
     if (due.length) scheduleSave();
     return due;
@@ -531,7 +543,7 @@ function takeDueRanch(nowMs: number = Date.now(), limit: number = MAX_DUE_PER_BA
     return due;
 }
 
-function farmDueTime(): number { return isEnabled() && isFarmFriendTimetableActive() ? nextFarmDueAt(current(), blacklistSet()) : 0; }
+function farmDueTime(): number { return isEnabled() && isFarmFriendTimetableActive() ? nextFarmDueAt(current(), blacklistSet(), farmFriendDueFilter()) : 0; }
 function ranchDueTime(): number { return isEnabled() && isRanchFriendTimetableActive() ? nextRanchDueAt(current(), ranchBlacklistSet()) : 0; }
 
 const farmTried: Map<number, number> = new Map();

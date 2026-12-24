@@ -85,7 +85,8 @@ function getProtocolErrorMessage(err: any): string {
 
     const message = String(typeof err === 'string' ? err : err?.message || '').trim();
     if (!isGatewayProtocolError(err)) return '';
-    return message.match(/\bcode=\d+\b\s*(.*)$/)?.[1]?.trim() || '';
+    const match = /\bcode=\d+\b/.exec(message);
+    return match ? message.slice(match.index + match[0].length).trim() : '';
 }
 
 function handleApiError(res: Response, err: any): void {

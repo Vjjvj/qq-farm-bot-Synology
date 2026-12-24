@@ -18,10 +18,13 @@ export function normalizeApiErrorMessage(raw: unknown): string {
   if (!text)
     return ''
 
-  const codeMatch = text.match(/\bcode=\d+\b\s*(.*)$/)
+  const codeMatch = /\bcode=\d+\b/.exec(text)
   const codeIndex = codeMatch?.index ?? -1
-  if (codeMatch?.[1] && codeIndex >= 0 && text.slice(0, codeIndex).includes('.'))
-    return codeMatch[1].trim()
+  if (codeMatch && codeIndex >= 0 && text.slice(0, codeIndex).includes('.')) {
+    const suffix = text.slice(codeIndex + codeMatch[0].length).trim()
+    if (suffix)
+      return suffix
+  }
   return text
 }
 
