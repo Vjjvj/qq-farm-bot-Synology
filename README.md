@@ -248,6 +248,24 @@ VERSION_ONLY=1 synology/build.sh               # 只看自动选出的版本号�
 
 ## 上游同步说明
 
+### 2026-12-24：合并 `cd1b9d2`（飞牛 `2026.12.24.4`）并更新本地客户端数据
+
+本仓库合并提交 `81ce1f5` 以 `--no-ff` 并入上游 `Maksim-venus/qq-farm-bot-fnos` 的 `master`（`cd1b9d2`，manifest `2026.12.24.4`），共带入 6 个上游提交（`c5580ae`、`429954e`、`6dbc079`、`a6e4a3e`、`2320837`、`cd1b9d2`）。合并自动完成、无冲突；`Sidebar.vue` 同改但按不同位置自动合并，复查群晖文案、`spk v…` 和本 fork 链接仍在。客户端数据更新与合并提交、文档已推送到 `origin/master`（`Vjjvj/qq-farm-bot-Synology`）。**未动 NAS、未出包、未安装或重启套件；以下验证都在本地完成。**
+
+| 上游提交 | 内容 |
+| --- | --- |
+| `c5580ae`（`2026.12.24`） | 默认 QQ/微信客户端版本升级为 `1.18.3.27_20261223` 及对应更新时间；同步 `tsdk-wx.wasm`；数据站摘要清理富文本标签 |
+| `429954e`（`2026.12.24.1`） | 修复川蜀纪行与农牧场多处调度、今日农场/牧场概览精简；`core/package.json` 版本 `20261224` |
+| `6dbc079` / `a6e4a3e`（`2026.12.24.2` / `.3`） | 接入雪乡围炉详情页与自动领取，并根据抓包校准请求超时和窗口 |
+| `2320837` | 节令日历改为未领取/已领取双分组 |
+| `cd1b9d2`（`2026.12.24.4`） | 新增定时随机换头像和昵称，账号选择器保持默认资料 |
+
+**三个扫码登录渠道的本地代码均保留**：`pr-ldplayer-qb`（雷电模拟器 + QQ 浏览器扫码、应用宝独立实签设备；`5605caf`，上游 PR #16 仍为 open、未合并）的 `service.ts`、`qbbrowser-protocol.ts`、`AccountModal.vue`、`wx-login-routes.ts` 与合并后 `HEAD` 逐文件 blob 相同；共享的 `qimei-profile.ts` 取上游 12-24 对 `sleep` 定时器的清理顺序修复。`pr/wx-oauth-403-fix`（对齐网关校验、保活与回调 403 修复；`9bb5172`）及其验收修复 `41ce7d7` 和上游 `9fdd0b9` / `26918ce` 均在 `HEAD` 祖先中，12-20.3 的按账号 `guid + qimei36` 绑定也仍在。取消电脑管家渠道、改为雷电的本地决定未被覆盖。已保留备份分支 `backup/pre-20261224-sync`（合并前 master）、`backup/pr-16-before-20261224`（PR 分支基线）、`backup/wx03-before-20261224`（旧 403 分支基线）。
+
+**官方客户端数据更新（本地）**：来源为 QQ 端自动解包 `src/settings.7817f.json`（`mainscene@afb62`、`mcRes@1bc64`、`extraRes@158ca`；`project.config.json` 项目名 `client_1.18.3.27`，解包自带的 QQ TSDK 未引入）。内置与 `local-cloud-data/www/` 已同步到版本 **`2026.12.24-c76709`**（`contentHash: c76709aa561f`，`items 1418 / plants 347 / seeds 255 / fruits 254 / icons 1707`）。新增物品 20 条（星尘、祈愿券、有福同享礼包、雪乡头像框、雪球、扫雪、雪乡种子礼包、雪乡围炉系列、梦幻雪乡、雪乡铭牌、雪乡信纸、雪落琉璃），`MutantEffect` 新增「雪乡」；牧场 `MCItemInfo` 1388 → 1408；藏品底座新增 `610314` 雪落琉璃。图标补入 60 张（无已存在图标被替换）。详见 [2026-12-24 游戏数据更新](docs/game-update-20261224.md)。站点仅更新本地 `www/` 与生成统计，`token`、`tls/`、脚本及安装文件哈希前后不变。
+
+**本地验证**：`pnpm install --frozen-lockfile` 确认锁文件一致（`Already up to date`，无新依赖）；`build:contract`、`core build:ts` 通过；`node --test tests/*.test.js`（在 `core/` 下直接跑编译产物）**778/778 通过**，包含 `wx-login`、`wx-login-device` 与各新活动用例；`web` 测试 **125/125**、`vue-tsc -b` 无错误、`vite build` 成功。本机原 `pnpm.CMD` 指向丢失的 `corepack/dist/pnpm.js`，故测试使用仓库外临时解压的 pnpm 10.30.2 包装脚本（未修改仓库文件）。数据站仅在本机回环另起临时端口校验：无凭据 401、带 token 读取清单/数据/新图标 200、越界 404；清单 5 个数据文件与 1707 张图标 SHA-256 全匹配，未用真号或群晖/NAS 实测。
+
 ### 2026-12-20：合并 `26918ce`（飞牛 `2026.12.20.3`）并更新官方游戏数据
 
 本版已合并上游至 `26918ce`（飞牛版 `2026.12.20.3`，本仓库合并提交 `56cc04b`）：4 个提交、34 个文件，全部是飞牛仓库自己的提交，**与本地改动零交集、`git merge` 一次自动成功、没有冲突**，也没有改 `package.json` / `pnpm-lock.yaml`，不需要 `pnpm install`。`web/src/components/Sidebar.vue`、`synology/`、`.github/` 和本 README 均未被上游改动。
@@ -405,6 +423,7 @@ VERSION_ONLY=1 synology/build.sh               # 只看自动选出的版本号�
 | --- | --- |
 | [`docs/synology-build.md`](docs/synology-build.md) | 群晖出包教程：构建机准备、传代码、产物自检、失败对照 |
 | [`docs/upstream-sync.md`](docs/upstream-sync.md) | 同步上游的操作清单：冲突面预演、用 merge 不用 rebase、合并后验证 |
+| [`docs/game-update-20261224.md`](docs/game-update-20261224.md) | 2026-12-24 本地官方数据更新记录：mainscene afb62 / mcRes 1bc64、新增物品与雪乡围炉配置、站点 c76709 |
 | [`docs/`](docs/README.md) | 协议研究、配置存储、网络并发模型等专题文档索引 |
 | [`synology/`](synology/build.sh) | 群晖打包链：`build.sh` + `conf/privilege` + `scripts/` 生命周期钩子 |
 | [`fnos/`](fnos/飞牛部署与变更说明.md) | 飞牛版构建链与变更说明；群晖版复用了它的 `fnos/sea/entry.js` 入口和套件图标 |
