@@ -55,7 +55,7 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'qingmei'
   if (['2026090900', '2026090901'].some(id => activityIds.has(id)))
     return 'charity'
-  if (['2026122200', '2026122201', '2026122202', '2026122203', '2026122204'].some(id => activityIds.has(id)))
+  if (['2026122200', '2026122201', '2026122202', '2026122203', '2026122204', '2026122205'].some(id => activityIds.has(id)))
     return 'snow'
   if (['2026122500', '2026122501'].some(id => activityIds.has(id)))
     return 'chuanshu'

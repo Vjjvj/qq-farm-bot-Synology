@@ -180,6 +180,7 @@ async function refresh() {
   try {
     const res = await api.get('/api/activity-center/snow-wish', {
       headers: { 'x-account-id': id },
+      timeout: 20000,
       skipErrorToast: true,
     } as any)
     if (current !== sequence)
@@ -206,6 +207,7 @@ async function claimRewards() {
   try {
     const res = await api.post('/api/activity-center/snow-wish/claim', {}, {
       headers: { 'x-account-id': id },
+      timeout: 20000,
       skipErrorToast: true,
     } as any)
     if (!res.data?.ok)

@@ -14,7 +14,7 @@ export {};
  * 活动结束后自动停止轮询，不再发无谓请求。
  */
 
-const KNOWN_ACTIVITY_IDS = new Set(['2026122200', '2026122201', '2026122202', '2026122203', '2026122204']);
+const KNOWN_ACTIVITY_IDS = new Set(['2026122200', '2026122201', '2026122202', '2026122203', '2026122204', '2026122205']);
 const DEFAULT_GROUP_ID = '2026122200';
 const DEFAULT_WISH_ACTIVITY_ID = '2026122201';
 
@@ -275,14 +275,16 @@ async function fetchSnowGroupTree(): Promise<{ group: any | null; windowFallback
     const { sendMsgAsync } = require('../utils/network');
     const { types } = require('../utils/proto');
 
+    let listSucceeded = false;
     let matchedGroup: any = null;
     let candidateGroupId = '';
     let windowFallback: any = null;
 
     try {
         const listBody = types.ActivityListRequest.encode({ game_scene_id: 1 }).finish();
-        const listRes = await sendMsgAsync('gamepb.activitypb.ActivityService', 'List', listBody);
+        const listRes = await sendMsgAsync('gamepb.activitypb.ActivityService', 'List', listBody, 6000);
         const listReply = types.ActivityListReply.decode(listRes.body);
+        listSucceeded = true;
         const activities = Array.isArray(listReply.activities) ? listReply.activities : [];
         for (const group of activities) {
             const nodes = flattenEntries(group);
@@ -305,15 +307,27 @@ async function fetchSnowGroupTree(): Promise<{ group: any | null; windowFallback
         }
     } catch { /* ignore list failure, try known group id below */ }
 
-    const groupIdToQuery = candidateGroupId || DEFAULT_GROUP_ID;
-    try {
-        const groupBody = types.GetGroupRequest.encode({ group_id: Number(groupIdToQuery) }).finish();
-        const groupRes = await sendMsgAsync('gamepb.activitypb.ActivityService', 'GetGroup', groupBody);
-        const groupReply = types.GetGroupReply.decode(groupRes.body);
-        if (groupReply?.group && flattenEntries(groupReply.group).some(matchesSnowEntry)) {
-            return { group: groupReply.group, windowFallback };
-        }
-    } catch { /* fall back to matchedGroup from List */ }
+    // 仅在必要时补查 GetGroup（超时限制 3.5s，避免网关无回包导致前端 10s 超时）：
+    // 1. List 成功且已包含完整子节点（wish + share_reward/catalog）时直接复用，不再多发一次 RPC；
+    // 2. List 成功但未匹配到雪乡活动时，不盲目用硬编码 group_id 探测；
+    // 3. 仅当匹配到活动但缺少子节点，或 List 自身失败时，才用短超时补查 GetGroup。
+    const matchedNodes = flattenEntries(matchedGroup);
+    const alreadyComplete = matchedGroup
+        && matchedNodes.some(e => e?.wish)
+        && (matchedNodes.some(e => e?.share_reward?.summary) || matchedNodes.some(e => Array.isArray(e?.catalog?.goods) && e.catalog.goods.length > 0));
+    const shouldQueryGroup = !alreadyComplete && (!!candidateGroupId || !listSucceeded);
+
+    if (shouldQueryGroup) {
+        const groupIdToQuery = candidateGroupId || DEFAULT_GROUP_ID;
+        try {
+            const groupBody = types.GetGroupRequest.encode({ group_id: Number(groupIdToQuery) }).finish();
+            const groupRes = await sendMsgAsync('gamepb.activitypb.ActivityService', 'GetGroup', groupBody, 3500);
+            const groupReply = types.GetGroupReply.decode(groupRes.body);
+            if (groupReply?.group && flattenEntries(groupReply.group).some(matchesSnowEntry)) {
+                return { group: groupReply.group, windowFallback };
+            }
+        } catch { /* fall back to matchedGroup from List */ }
+    }
 
     return { group: matchedGroup, windowFallback };
 }
@@ -337,14 +351,18 @@ function buildStatusFromGroup(
     const activityId = strId(primaryHead?.activity_id) || strId(windowFallback?.id) || DEFAULT_WISH_ACTIVITY_ID;
 
     const startSec = num(primaryHead?.begin_time) || num(windowFallback?.begin_time);
-    const endSec = num(primaryHead?.end_time) || num(windowFallback?.end_time);
+    const rawEndSec = num(primaryHead?.end_time) || num(windowFallback?.end_time);
     const settleSec = num(primaryHead?.settle_start_time);
-    const exchangeEndSec = endSec > 0 ? endSec + EXCHANGE_EXTENSION_SEC : 0;
+    // 实机抓包：2026122201 的 settle_start_time=1799596799（主活动结束），end_time=1799855999（72h 兑换延期结束）
+    const activeEndSec = settleSec > startSec && (rawEndSec <= 0 || settleSec < rawEndSec) ? settleSec : rawEndSec;
+    const exchangeEndSec = settleSec > startSec && rawEndSec > settleSec
+        ? rawEndSec
+        : (activeEndSec > 0 ? activeEndSec + EXCHANGE_EXTENSION_SEC : 0);
 
-    if (endSec > 0) rt.endSec = endSec;
+    if (activeEndSec > 0) rt.endSec = activeEndSec;
 
-    const active = found && (startSec <= 0 || serverSec >= startSec) && (endSec <= 0 || serverSec < endSec);
-    const inExchangeExtension = found && !active && endSec > 0 && serverSec >= endSec && serverSec < exchangeEndSec;
+    const active = found && (startSec <= 0 || serverSec >= startSec) && (activeEndSec <= 0 || serverSec < activeEndSec);
+    const inExchangeExtension = found && !active && activeEndSec > 0 && serverSec >= activeEndSec && serverSec < exchangeEndSec;
 
     // 祈愿进度与奖池装扮拥有情况
     const wishRaw = wishEntry?.wish || null;
@@ -443,8 +461,8 @@ function buildStatusFromGroup(
         activityId,
         serverTime: serverSec * 1000,
         startTime: startSec > 0 ? startSec * 1000 : null,
-        endTime: endSec > 0 ? endSec * 1000 : null,
-        exchangeEndTime: exchangeEndSec > 0 ? (settleSec > endSec ? settleSec * 1000 : exchangeEndSec * 1000) : null,
+        endTime: activeEndSec > 0 ? activeEndSec * 1000 : null,
+        exchangeEndTime: exchangeEndSec > 0 ? exchangeEndSec * 1000 : null,
         active,
         inExchangeExtension,
         autoEnabled,
@@ -460,10 +478,9 @@ function buildStatusFromGroup(
 }
 
 async function getSnowWishStatus(): Promise<SnowWishStatus> {
-    const [{ group, windowFallback }, balances] = await Promise.all([
-        fetchSnowGroupTree(),
-        readSnowBalances(),
-    ]);
+    // 网关请求必须串行，避免并发发出 List 与 Bag 导致连接假死超时
+    const { group, windowFallback } = await fetchSnowGroupTree();
+    const balances = await readSnowBalances();
     return buildStatusFromGroup(group, windowFallback, balances, nowSec(), readAutoEnabled());
 }
 

@@ -28,7 +28,7 @@ interface ActivityGameplayBinding {
 
 const GAMEPLAY_ADAPTERS: readonly ActivityGameplayAdapter[] = [
     // 雪乡围炉（装扮祈愿 + 兑换商店 + 有福同享）：活动组 2026122200，祈愿 2026122201
-    { gameplayKey: 'snow', detailTarget: 'snow', priority: 1, activityIds: () => ['2026122200', '2026122201', '2026122202', '2026122203', '2026122204'] },
+    { gameplayKey: 'snow', detailTarget: 'snow', priority: 1, activityIds: () => ['2026122200', '2026122201', '2026122202', '2026122203', '2026122204', '2026122205'] },
     // 川蜀纪行（宠物旅行 + 纪行通行证）：活动组 2026122500，通行证 2026122501
     { gameplayKey: 'chuanshu', detailTarget: 'chuanshu', priority: 1, activityIds: () => ['2026122500', '2026122501'] },
     { gameplayKey: 'muge', detailTarget: 'muge', priority: 1, activityIds: () => ['2026111700', '2026111702', '2026111703', '2026111704', '2026111705'] },
