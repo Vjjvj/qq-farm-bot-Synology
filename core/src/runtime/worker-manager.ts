@@ -321,13 +321,15 @@ function createWorkerManager(options: WorkerManagerOptions) {
             const profile = msg.data && msg.data.status && typeof msg.data.status === 'object'
                 ? msg.data.status
                 : {};
+            // 开启「随机换头像和昵称」时，保留账号配置里原本的头像与昵称，不被随机换装覆盖（概览页仍显示实时 status）
+            const disguiseEnabled = !!require('../models/store').getConfigSnapshot?.(accountId)?.fnosAutoDisguise?.enabled;
             const accountUpdate: any = { id: accountId };
             let profileChanged = false;
 
             if (profile.name) {
                 const newNick = String(profile.name).trim();
                 if (newNick && newNick !== '未知' && newNick !== '未登录') {
-                    if (worker.nick !== newNick) {
+                    if ((!disguiseEnabled || !worker.nick) && worker.nick !== newNick) {
                         const oldNick = worker.nick;
                         worker.nick = newNick;
                         accountUpdate.nick = newNick;
@@ -340,7 +342,8 @@ function createWorkerManager(options: WorkerManagerOptions) {
             }
 
             const newAvatar = String(profile.avatarUrl || profile.avatar_url || '').trim();
-            if (newAvatar && worker.avatar !== newAvatar) {
+            // 账号默认头像仅在首次为空时落盘保存，后续不被随机换装覆盖（概览页仍展示实时 avatarUrl）
+            if (newAvatar && !worker.avatar) {
                 worker.avatar = newAvatar;
                 accountUpdate.avatar = newAvatar;
                 profileChanged = true;

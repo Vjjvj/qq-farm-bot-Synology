@@ -279,20 +279,16 @@ async function loadSpaceSummary(kind: 'farm' | 'ranch') {
 
 // 2026-12-22 今日农场 / 今日牧场：经验、资产、库存的每日净增减（服务端按账号持久化当天基准，随概览缓存一起返回）
 const todayDelta = ref<TodayDeltaView | null>(null)
-// 按类别分段展示：经验增减 / 资产增减 / 库存增减 各自独立一行
-function deltaSections(space: 'farm' | 'ranch') {
+// 合并经验 / 资产 / 库存为单一「其他增减」栏，避免多栏挤占运行日志高度
+function deltaItems(space: 'farm' | 'ranch'): TodayDeltaItem[] {
   const side = todayDelta.value?.[space]
   if (!side)
     return []
   const clean = (list: unknown) => (Array.isArray(list) ? list : []).filter((i: any) => i && typeof i === 'object' && Number.isFinite(Number(i.delta))) as TodayDeltaItem[]
-  return [
-    { key: 'exp', label: '经验', items: clean(side.exp) },
-    { key: 'assets', label: '资产', items: clean(side.assets) },
-    { key: 'stock', label: '库存', items: clean(side.stock) },
-  ].filter(g => g.items.length > 0)
+  return [...clean(side.exp), ...clean(side.assets), ...clean(side.stock)]
 }
-const farmDeltaGroups = computed(() => deltaSections('farm'))
-const ranchDeltaGroups = computed(() => deltaSections('ranch'))
+const farmDeltaItems = computed(() => deltaItems('farm'))
+const ranchDeltaItems = computed(() => deltaItems('ranch'))
 
 async function loadTodayDelta() {
   const id = currentAccountId.value
@@ -490,17 +486,17 @@ useIntervalFn(loadSummaries, 60000)
         <div class="fnos-day-summary__label">
           操作统计
         </div>
-        <div class="fnos-day-summary__items">
+        <div class="fnos-day-summary__items" :title="[farmSummaryParts.steal, ...farmSummaryParts.actions].filter(Boolean).join('  ')">
           <span class="fnos-day-summary__steal">{{ farmSummaryParts.steal }}</span>
           <span v-for="part in farmSummaryParts.actions" :key="part">{{ part }}</span>
         </div>
       </div>
-      <div v-for="grp in farmDeltaGroups" :key="grp.key" class="fnos-day-summary__section">
+      <div v-if="farmDeltaItems.length" class="fnos-day-summary__section">
         <div class="fnos-day-summary__label">
-          {{ grp.label }}增减
+          其他增减
         </div>
-        <div class="fnos-day-summary__items">
-          <span v-for="item in grp.items" :key="item.key" class="fnos-day-summary__delta">{{ item.label }} <b :class="`is-${todayDeltaTone(item)}`">{{ formatTodayDelta(item) }}</b></span>
+        <div class="fnos-day-summary__items" :title="farmDeltaItems.map(i => `${i.label} ${formatTodayDelta(i)}`).join('  ')">
+          <span v-for="item in farmDeltaItems" :key="item.key" class="fnos-day-summary__delta">{{ item.label }} <b :class="`is-${todayDeltaTone(item)}`">{{ formatTodayDelta(item) }}</b></span>
         </div>
       </div>
     </div>
@@ -513,17 +509,17 @@ useIntervalFn(loadSummaries, 60000)
         <div class="fnos-day-summary__label">
           操作统计
         </div>
-        <div class="fnos-day-summary__items">
+        <div class="fnos-day-summary__items" :title="[ranchSummaryParts.steal, ...ranchSummaryParts.actions].filter(Boolean).join('  ')">
           <span class="fnos-day-summary__steal">{{ ranchSummaryParts.steal }}</span>
           <span v-for="part in ranchSummaryParts.actions" :key="part">{{ part }}</span>
         </div>
       </div>
-      <div v-for="grp in ranchDeltaGroups" :key="grp.key" class="fnos-day-summary__section">
+      <div v-if="ranchDeltaItems.length" class="fnos-day-summary__section">
         <div class="fnos-day-summary__label">
-          {{ grp.label }}增减
+          其他增减
         </div>
-        <div class="fnos-day-summary__items">
-          <span v-for="item in grp.items" :key="item.key" class="fnos-day-summary__delta">{{ item.label }} <b :class="`is-${todayDeltaTone(item)}`">{{ formatTodayDelta(item) }}</b></span>
+        <div class="fnos-day-summary__items" :title="ranchDeltaItems.map(i => `${i.label} ${formatTodayDelta(i)}`).join('  ')">
+          <span v-for="item in ranchDeltaItems" :key="item.key" class="fnos-day-summary__delta">{{ item.label }} <b :class="`is-${todayDeltaTone(item)}`">{{ formatTodayDelta(item) }}</b></span>
         </div>
       </div>
     </div>
@@ -595,8 +591,8 @@ useIntervalFn(loadSummaries, 60000)
 .fnos-day-summary {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 6px 10px;
   border-radius: var(--ui-radius-control);
   color: var(--ui-muted);
   font-size: 12px;
@@ -624,33 +620,45 @@ useIntervalFn(loadSummaries, 60000)
   color: var(--ui-violet);
 }
 
-/* 操作统计 / 经验增减 / 资产增减 / 库存增减 各占一段，段与段之间换行并以虚线分隔 */
+/* 操作统计 / 其他增减 两栏紧凑排版，避免挤占下方日志空间 */
 .fnos-day-summary__section {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: baseline;
+  gap: 8px;
 }
 
 .fnos-day-summary__section + .fnos-day-summary__section {
-  padding-top: 6px;
+  padding-top: 4px;
   border-top: 1px dashed color-mix(in srgb, var(--ui-muted) 30%, transparent);
 }
 
 .fnos-day-summary__label {
+  flex-shrink: 0;
   font-size: 11px;
   font-weight: var(--fw-600);
   opacity: 0.85;
+  white-space: nowrap;
 }
 
 .fnos-day-summary__items {
+  flex: 1;
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
-  gap: 2px 12px;
+  gap: 12px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.fnos-day-summary__items::-webkit-scrollbar {
+  display: none;
 }
 
 .fnos-day-summary__steal {
   color: var(--ui-ink);
+  white-space: nowrap;
 }
 
 .fnos-day-summary__delta {

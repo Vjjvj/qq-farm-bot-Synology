@@ -486,11 +486,20 @@ async function automateFriend(
                 pending.shift();
             }
         }
-        // 给好友加牧草（扣金币，原先没有；开关 fnosRanch.friendFeed）
+        // 给好友加牧草（开关 fnosRanch.friendFeed）；捕获 GatewayError 避免炸穿整轮牧场巡查
         if (!progress.feedChecked && !pause()) {
-            const fed = await require('./fnos-ranch').feedFriend(host, fnosEntry);
-            progress.feedChecked = true;
-            if (fed) results.push(fed);
+            try {
+                const fed = await require('./fnos-ranch').feedFriend(host, fnosEntry);
+                progress.feedChecked = true;
+                if (fed) {
+                    results.push(fed);
+                    onOutcome?.(fed, nickname);
+                }
+            } catch (error: any) {
+                progress.feedChecked = true;
+                if (error?.name !== 'GatewayError') throw error;
+                onOutcome?.({ action: 'feed', status: 'skipped', notice: `给好友加牧草暂未执行：${error.message}` }, nickname);
+            }
         }
         // 2026-11-17 好友时间表：记下这位好友牧场下一次产出（可偷）的时间
         try { require('../fnos-timetable').noteRanch(host, '', ranches); } catch { /* ignore */ }

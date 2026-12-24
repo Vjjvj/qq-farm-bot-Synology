@@ -15,6 +15,7 @@ import ActivityDirectoryPage from './activity-center/ActivityDirectoryPage.vue'
 import AutumnActivityPage from './activity-center/AutumnActivityPage.vue'
 import CharityActivityPage from './activity-center/CharityActivityPage.vue'
 import ChuanshuActivityPage from './activity-center/ChuanshuActivityPage.vue'
+import SnowWishActivityPage from './activity-center/SnowWishActivityPage.vue'
 import MilkTeaPage from './activity-center/MilkTeaPage.vue'
 import MugePage from './activity-center/MugePage.vue'
 import PetDiaryPage from './activity-center/PetDiaryPage.vue'
@@ -53,7 +54,7 @@ async function openActivity(activity: ActivityDirectoryItemDto) {
 
   selectedActivity.value = gameplay.module.key
   selectedInstanceId.value = activity.instanceId || activity.activityIds.find(id => ['2026092501', '2026110104'].includes(id)) || ''
-  if (['pet', 'wish', 'happy', 'milk', 'muge'].includes(gameplay.module.key))
+  if (['pet', 'wish', 'happy', 'milk', 'muge', 'snow'].includes(gameplay.module.key))
     return
   const detailsLoaded = await activityStore.loadDetails(accountId(), gameplay.module.key)
   if (gameplay.module.key === 'qixi' && currentAccountId.value) {
@@ -128,6 +129,7 @@ onUnmounted(() => {
   />
   <MugePage v-else-if="selectedActivity === 'muge'" @back="goBack" />
   <ChuanshuActivityPage v-else-if="selectedActivity === 'chuanshu'" @back="goBack" />
+  <SnowWishActivityPage v-else-if="selectedActivity === 'snow'" @back="goBack" />
   <MilkTeaPage v-else-if="selectedActivity === 'milk'" @back="goBack" />
   <ShareRewardActivity v-else-if="selectedActivity === 'happy'" :activity-id="selectedInstanceId" @back="goBack" />
   <AutumnActivityPage

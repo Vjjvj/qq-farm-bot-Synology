@@ -603,6 +603,7 @@ module.exports = {
     GRASS_ITEM_ID,
     normalizeFnosRanch,
     resetFnosRanchRuntime,
+    invalidateRelatedCache: () => { rt.relatedCache = { at: 0, gids: [] }; },
     decideShelfHold,
     planOwnHarvest,
     ownHarvestReady,

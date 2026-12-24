@@ -16,7 +16,7 @@ const toast = useToastStore()
 const data = ref<any>(null)
 const busy = ref(false)
 const error = ref('')
-const seasonId = ref(0)
+const activeGroup = ref<'unclaimed' | 'claimed'>('unclaimed')
 const questionId = ref(0)
 const answer = ref<number | null>(null)
 const receivedAt = ref(Date.now())
@@ -25,8 +25,34 @@ let sequence = 0
 let refreshedBoundary = 0
 useIntervalFn(() => tick.value = Date.now(), 1000)
 const now = computed(() => Number(data.value?.serverTime || 0) + (tick.value - receivedAt.value) / 1000)
-const season = computed(() => data.value?.seasons.find((v: any) => v.id === seasonId.value))
-const events = computed<any[]>(() => (data.value?.events || []).filter((v: any) => !season.value || season.value.eventIds.includes(v.id)))
+const claimableSeasons = computed<any[]>(() => (data.value?.seasons || []).filter((v: any) => v.canClaim))
+function isFullyClaimed(event: any) {
+  return !!event.directClaimed && (!event.question || !!event.quizClaimed)
+}
+const unclaimedEvents = computed<any[]>(() => {
+  const rank = (event: any) => {
+    const p = phase(event)
+    if (p === 'open')
+      return 0
+    if (p === 'upcoming')
+      return 1
+    return 2
+  }
+  return (data.value?.events || [])
+    .filter((v: any) => !isFullyClaimed(v))
+    .sort((a: any, b: any) => {
+      const ra = rank(a)
+      const rb = rank(b)
+      if (ra !== rb)
+        return ra - rb
+      // 进行中与未开始按时间正序（最近的在前）；已结束未领按时间倒序（刚结束的在前）
+      return ra === 2 ? b.startTime - a.startTime : a.startTime - b.startTime
+    })
+})
+const claimedEvents = computed<any[]>(() => (data.value?.events || [])
+  .filter((v: any) => isFullyClaimed(v))
+  .sort((a: any, b: any) => b.startTime - a.startTime))
+const events = computed<any[]>(() => activeGroup.value === 'unclaimed' ? unclaimedEvents.value : claimedEvents.value)
 const question = computed(() => data.value?.events.find((v: any) => v.id === questionId.value))
 const nextBoundary = computed(() => {
   const snapshotTime = Number(data.value?.serverTime || 0)
@@ -121,10 +147,8 @@ async function request(action = '', input: any = {}) {
     data.value = action ? result.calendar : result
     receivedAt.value = Date.now()
     tick.value = receivedAt.value
-    if (!data.value?.seasons.some((v: any) => v.id === seasonId.value)) {
-      const target = data.value?.events.find((v: any) => !v.directClaimed && v.endTime >= now.value)?.id || data.value?.defaultEventId
-      seasonId.value = data.value?.seasons.find((v: any) => v.eventIds.includes(target))?.id || data.value?.seasons.at(-1)?.id || 0
-    }
+    if (activeGroup.value === 'unclaimed' && unclaimedEvents.value.length === 0 && claimedEvents.value.length > 0)
+      activeGroup.value = 'claimed'
   }
   catch (cause) {
     if (revision === sequence) {
@@ -154,7 +178,7 @@ watch([currentAccountId, connected], () => {
   busy.value = false
   questionId.value = 0
   answer.value = null
-  seasonId.value = 0
+  activeGroup.value = 'unclaimed'
   error.value = ''
   refreshedBoundary = 0
   void request()
@@ -185,40 +209,51 @@ onUnmounted(() => sequence++)
     </div>
 
     <template v-if="data">
-      <nav class="season-tabs" aria-label="节令季度">
+      <nav class="season-tabs" aria-label="节令分组" data-testid="solar-group-tabs">
         <button
-          v-for="entry in data.seasons"
-          :key="entry.id"
           type="button"
-          :class="{ selected: seasonId === entry.id }"
-          :aria-current="seasonId === entry.id ? 'true' : undefined"
+          data-testid="solar-tab-unclaimed"
+          :class="{ selected: activeGroup === 'unclaimed' }"
+          :aria-current="activeGroup === 'unclaimed' ? 'true' : undefined"
           :disabled="busy"
-          @click="seasonId = entry.id"
+          @click="activeGroup = 'unclaimed'"
         >
-          {{ entry.name }}<small>{{ entry.litCount }}/{{ entry.totalCount }}</small>
+          未领取<small>{{ unclaimedEvents.length }}</small>
+        </button>
+        <button
+          type="button"
+          data-testid="solar-tab-claimed"
+          :class="{ selected: activeGroup === 'claimed' }"
+          :aria-current="activeGroup === 'claimed' ? 'true' : undefined"
+          :disabled="busy"
+          @click="activeGroup = 'claimed'"
+        >
+          已领取<small>{{ claimedEvents.length }}</small>
         </button>
       </nav>
 
-      <section v-if="season" class="season-bar" aria-label="季度进度">
+      <section v-for="entry in claimableSeasons" :key="entry.id" class="season-bar" aria-label="可领季度集齐奖励">
         <div class="season-bar__progress">
-          <strong>{{ season.name }}已点亮</strong>
-          <span class="season-dots" aria-hidden="true">
-            <i v-for="index in season.totalCount" :key="index" :class="{ lit: index <= season.litCount }" />
-          </span>
-          <b>{{ season.litCount }}/{{ season.totalCount }}</b>
+          <strong>{{ entry.name }}已集齐</strong>
+          <b>{{ entry.litCount }}/{{ entry.totalCount }}</b>
         </div>
-        <div v-if="season.rewards.length" class="season-bar__reward">
+        <div v-if="entry.rewards.length" class="season-bar__reward">
           <span class="line-label">集齐奖励</span>
           <span class="chips">
-            <span v-for="item in season.rewards" :key="item.id" class="chip" :title="`${item.name} ×${item.count}`"><CommerceItemImage :src="item.image" :alt="item.name" size="sm" /><b>{{ item.count }}</b></span>
+            <span v-for="item in entry.rewards" :key="item.id" class="chip" :title="`${item.name} ×${item.count}`"><CommerceItemImage :src="item.image" :alt="item.name" size="sm" /><b>{{ item.count }}</b></span>
           </span>
-          <NButton size="small" :type="season.canClaim ? 'primary' : 'default'" :disabled="busy || !season.canClaim" @click="request('season', { id: season.id })">
-            {{ season.claimed ? '已领取' : season.canClaim ? '领取' : '集齐后可领' }}
+          <NButton size="small" type="primary" :disabled="busy" @click="request('season', { id: entry.id })">
+            领取
           </NButton>
         </div>
       </section>
 
-      <ol class="timeline" aria-label="节令列表">
+      <div v-if="events.length === 0" class="solar-empty">
+        <span class="i-carbon-calendar" />
+        <strong>{{ activeGroup === 'unclaimed' ? '暂无未领取的节令' : '暂无已领取的节令' }}</strong>
+      </div>
+
+      <ol v-else class="timeline" aria-label="节令列表">
         <li v-for="event in events" :key="event.id" class="term" :class="`term--${phase(event)}`">
           <div class="leaf" aria-hidden="true">
             <span class="leaf__month">{{ leaf(event).month }}</span>

@@ -499,14 +499,15 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
             reject(signal.reason ?? new Error('Aborted'));
             return;
         }
-        const timer = setTimeout(() => {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const onAbort = () => {
+            if (timer) clearTimeout(timer);
+            reject(signal?.reason ?? new Error('Aborted'));
+        };
+        timer = setTimeout(() => {
             if (signal) signal.removeEventListener('abort', onAbort);
             resolve();
         }, ms);
-        const onAbort = () => {
-            clearTimeout(timer);
-            reject(signal?.reason ?? new Error('Aborted'));
-        };
         if (signal) {
             signal.addEventListener('abort', onAbort, { once: true });
         }

@@ -29,6 +29,7 @@ const store = require('../../models/store');
 const { normalizeFnosAltAccount, DEFAULT_FNOS_ALT_ACCOUNT } = require('../../services/farm/fnos-alt-account');
 const { normalizeFnosIllustratedAuto } = require('../../services/fnos-illustrated-auto');
 const { normalizeFnosStealRatio } = require('../../services/friend/fnos-steal-ratio');
+const { normalizeFnosAutoDisguise } = require('../../services/fnos-auto-disguise');
 const { describeBulletinAccessError, parseBulletinId } = require('../../services/fnos-bulletin');
 const { getAccId, handleApiError, resolveAccId } = require('./middleware');
 
@@ -115,6 +116,7 @@ function mountFnosForkRoutes(app: Application, ctx: AdminContext): void {
     // 2026-10-28 图鉴奖励领取 / 自动完成图鉴（奶茶扩展接口已于 2026-11-15 下架）
     const simpleRoutes: Array<[string, string, (input: any, fallback?: any) => any]> = [
         ['/api/fnos/illustrated-auto', 'fnosIllustratedAuto', normalizeFnosIllustratedAuto],
+        ['/api/fnos/auto-disguise', 'fnosAutoDisguise', normalizeFnosAutoDisguise],
     ];
     for (const [route, key, normalize] of simpleRoutes) {
         app.get(route, (req: Request, res: Response) => {
@@ -141,6 +143,18 @@ function mountFnosForkRoutes(app: Application, ctx: AdminContext): void {
             }
         });
     }
+
+    // 手动立即触发一次随机换头像与昵称
+    app.post('/api/fnos/auto-disguise/run', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const result = await ctx.provider.runAutoDisguise(id);
+            res.json({ ok: !!result?.ok, data: result, error: result?.ok ? undefined : (result?.message || '更换失败') });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
 
     // 在线期间来偷菜的自动删除（接口路径沿用 steal-ratio）。缺字段沿用已保存值
     // 2026-11-17 好友时间表（农场好友 / 牧场好友列表「还多久可偷」列）：读 worker 落盘的 data/fnos-timetable/<账号>.json

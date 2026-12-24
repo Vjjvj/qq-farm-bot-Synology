@@ -115,12 +115,15 @@ const platform = computed(() => getPlatformLabel(currentAccount.value?.platform)
 function getAccountAvatar(account: any) {
   if (!account)
     return ''
+  // 选择账户处优先保留账号自己的固定头像，不被实时随机换装覆盖（概览页仍显示实时头像）
+  const savedAvatar = String(account.avatar || '').trim()
+  if (savedAvatar)
+    return savedAvatar
   const accountId = String(account.id || '')
   const liveAccountId = String(status.value?.accountId || '')
-  const liveAvatar = accountId && accountId === liveAccountId
+  return accountId && accountId === liveAccountId
     ? String(status.value?.status?.avatarUrl || '').trim()
     : ''
-  return liveAvatar || String(account.avatar || '').trim()
 }
 
 function toggleAccountDropdown() {
@@ -158,8 +161,12 @@ watch(
     const normalizedAvatar = String(avatar || '').trim()
     if (!normalizedId || !normalizedAvatar)
       return
-    accountStore.syncAccountAvatar(normalizedId, normalizedAvatar)
-    accountAvatarErrors.value.delete(normalizedId)
+    // 仅在账号尚未保存过头像时补全一次，避免随机换装覆盖账号选择器的固定头像
+    const existing = accountStore.accounts.find((a: any) => String(a?.id || '') === normalizedId)
+    if (!String(existing?.avatar || '').trim()) {
+      accountStore.syncAccountAvatar(normalizedId, normalizedAvatar)
+      accountAvatarErrors.value.delete(normalizedId)
+    }
   },
 )
 
@@ -191,30 +198,17 @@ const displayName = computed(() => {
   if (!acc)
     return '选择账号'
 
-  // 1. 优先显示实时状态中的昵称 (如果有且不是未登录)
-  const liveName = status.value?.status?.name
-  if (liveName && liveName !== '未登录') {
-    // 如果有备注，显示为"昵称（备注）"
-    if (acc.name && acc.name !== liveName) {
-      return `${liveName} (${acc.name})`
-    }
-    return liveName
-  }
-
-  // 2. 其次显示账号存储的备注名称 (name)
-  if (acc.name) {
-    // 如果有同步的昵称，显示为"昵称（备注）"
-    if (acc.nick && acc.nick !== acc.name) {
-      return `${acc.nick} (${acc.name})`
-    }
+  // 选择账户处始终优先显示用户自己定义的账号名称（概览页显示实时游戏昵称）
+  if (acc.name)
     return acc.name
-  }
 
-  // 3. 显示同步的昵称 (nick)
   if (acc.nick)
     return acc.nick
 
-  // 4. 最后显示UIN
+  const liveName = status.value?.status?.name
+  if (liveName && liveName !== '未登录')
+    return liveName
+
   return acc.uin
 })
 
@@ -456,7 +450,7 @@ watch(isSidebarCollapsed, closeFlyouts)
                   </div>
                   <div class="min-w-0 flex flex-1 flex-col items-start">
                     <span class="w-full truncate text-left text-sm font-medium">
-                      {{ acc.nick && acc.name ? `${acc.nick} (${acc.name})` : acc.name || acc.nick || acc.uin }}
+                      {{ acc.name || acc.nick || acc.uin }}
                     </span>
                     <div class="flex items-center gap-1.5">
                       <span

@@ -104,6 +104,10 @@ function logFnosForkStatus(reason: string, force: boolean = false): boolean {
 function onWorkerConfigApplied(): void {
     logFnosForkStatus('设置已更新');
     try { require('./fnos-quiet-priority').onFnosQuietConfigApplied(); } catch { /* ignore */ }
+    try { require('./friend/fnos-alt-coop').resetFnosAltCoopRuntime(); } catch { /* ignore */ }
+    try { require('./ranch/fnos-ranch').invalidateRelatedCache?.(); } catch { /* ignore */ }
+    try { require('./snow-wish-activity').onSnowWishConfigChanged?.(); } catch { /* ignore */ }
+    try { require('./fnos-auto-disguise').onFnosAutoDisguiseConfigChanged?.(); } catch { /* ignore */ }
 }
 
 function resetFnosForkStatusLog(): void {

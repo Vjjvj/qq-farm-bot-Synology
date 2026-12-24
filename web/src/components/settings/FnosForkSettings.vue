@@ -32,6 +32,10 @@ const alt = ref<AltAccount>({ enabled: false, masterGid: 0, masterName: '', hold
 // 在线期间来偷菜自动删除，默认关
 const stealRatio = ref(fnosNormalizeStealRatio(null))
 const stealSaving = ref(false)
+// 每小时随机更换头像与昵称（按好友等级与收偷比筛选）
+const autoDisguise = ref({ enabled: false, intervalHours: 1, minLevel: 50, maxStealRatioPercent: 20 })
+const disguiseSaving = ref(false)
+const disguiseRunning = ref(false)
 const friends = ref<FriendItem[]>([])
 const friendsError = ref('')
 const loading = ref(false)
@@ -39,9 +43,10 @@ const friendsLoading = ref(false)
 const altSaving = ref(false)
 const manualGid = ref<string | number>('')
 
-// 活动设置：琼酿换万金（自动领取 / 自动酿造）、川蜀纪行、牧歌初启、以薯换福
+// 活动设置：琼酿换万金（自动领取 / 自动酿造）、川蜀纪行、雪乡围炉、牧歌初启、以薯换福
 const qiongniang = ref(fnosNormalizeQiongniangAuto(null))
 const travelAuto = ref(true)
+const snowWishAuto = ref(true)
 const ranchActivity = ref(fnosNormalizeRanch(null))
 const activityLoading = ref(false)
 const activitySaving = ref(false)
@@ -62,6 +67,7 @@ async function loadActivity() {
     const data = res.data.data || {}
     qiongniang.value = fnosNormalizeQiongniangAuto(data.fnosQiongniangAuto)
     travelAuto.value = data.travelAuto !== false
+    snowWishAuto.value = data.snowWishAuto !== false
     ranchActivity.value = fnosNormalizeRanch(data.fnosRanch)
   }
   catch (e: any) {
@@ -84,6 +90,7 @@ async function saveActivity() {
     const res = await api.post('/api/settings/save', {
       fnosQiongniangAuto: qn,
       travelAuto: !!travelAuto.value,
+      snowWishAuto: !!snowWishAuto.value,
       fnosRanch: {
         mugeAutoClaim: !!ranchActivity.value.mugeAutoClaim,
         yishuAutoClaimSeed: !!ranchActivity.value.yishuAutoClaimSeed,
@@ -166,12 +173,22 @@ async function load() {
     return
   loading.value = true
   try {
-    const [altRes, stealRes] = await Promise.all([
+    const [altRes, stealRes, disguiseRes] = await Promise.all([
       api.get('/api/fnos/alt-account', { headers: headers() }),
       api.get('/api/fnos/steal-ratio', { headers: headers() }),
+      api.get('/api/fnos/auto-disguise', { headers: headers(), skipErrorToast: true } as any).catch(() => null),
     ])
     if (stealRes.data?.ok)
       stealRatio.value = fnosNormalizeStealRatio(stealRes.data.data)
+    if (disguiseRes?.data?.ok && disguiseRes.data.data) {
+      const mins = Number(disguiseRes.data.data.intervalMinutes) || 60
+      autoDisguise.value = {
+        enabled: !!disguiseRes.data.data.enabled,
+        intervalHours: Math.max(0.2, Math.round((mins / 60) * 10) / 10),
+        minLevel: Number(disguiseRes.data.data.minLevel) || 50,
+        maxStealRatioPercent: Number.isFinite(Number(disguiseRes.data.data.maxStealRatioPercent)) ? Number(disguiseRes.data.data.maxStealRatioPercent) : 20,
+      }
+    }
     if (altRes.data?.ok)
       alt.value = { ...alt.value, ...altRes.data.data, holdForMaster: altRes.data.data?.holdForMaster !== false }
   }
@@ -235,6 +252,54 @@ async function saveStealRatio() {
   }
   finally {
     stealSaving.value = false
+  }
+}
+
+async function saveAutoDisguise() {
+  disguiseSaving.value = true
+  try {
+    const hours = Number(autoDisguise.value.intervalHours)
+    const intervalMinutes = Number.isFinite(hours) && hours > 0 ? Math.max(10, Math.min(10080, Math.round(hours * 60))) : 60
+    const res = await api.post('/api/fnos/auto-disguise', {
+      enabled: !!autoDisguise.value.enabled,
+      intervalMinutes,
+      minLevel: Number(autoDisguise.value.minLevel) || 50,
+      maxStealRatioPercent: Number.isFinite(Number(autoDisguise.value.maxStealRatioPercent)) ? Number(autoDisguise.value.maxStealRatioPercent) : 20,
+    }, { headers: headers() })
+    if (res.data?.data) {
+      const savedMins = Number(res.data.data.intervalMinutes) || 60
+      autoDisguise.value = {
+        enabled: !!res.data.data.enabled,
+        intervalHours: Math.max(0.2, Math.round((savedMins / 60) * 10) / 10),
+        minLevel: Number(res.data.data.minLevel) || 50,
+        maxStealRatioPercent: Number.isFinite(Number(res.data.data.maxStealRatioPercent)) ? Number(res.data.data.maxStealRatioPercent) : 20,
+      }
+    }
+    reportSave(res, '随机换装设置已保存')
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '保存失败'))
+  }
+  finally {
+    disguiseSaving.value = false
+  }
+}
+
+async function runAutoDisguiseNow() {
+  if (!props.accountId || disguiseRunning.value)
+    return
+  disguiseRunning.value = true
+  try {
+    const res = await api.post('/api/fnos/auto-disguise/run', {}, { headers: headers(), timeout: 30000, skipErrorToast: true } as any)
+    if (!res.data?.ok)
+      throw new Error(res.data?.error || '更换失败')
+    toast.success(res.data?.data?.message || '已随机更换头像和昵称')
+  }
+  catch (e: any) {
+    toast.error(getApiErrorMessage(e, '立即更换失败（请确认账号已启动并在线）'))
+  }
+  finally {
+    disguiseRunning.value = false
   }
 }
 
@@ -336,6 +401,27 @@ onMounted(() => {
           <div class="fnos-fork-card__body">
             <div class="fnos-setting-item">
               <BaseSwitch v-model="travelAuto" label="川蜀纪行自动控制" />
+            </div>
+          </div>
+        </section>
+
+        <section class="fnos-fork-card farm-card rounded-2xl p-4" data-testid="snow-wish-auto">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-900/25 dark:text-sky-400">
+              <span class="i-carbon-snow text-xl" />
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                雪乡围炉
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
+                每 30 分钟自动巡检一次，自动领取有福同享福气值档位与每日免费奖励；绝不自动花钻石购券、不自动祈愿、不自动消耗星尘。
+              </p>
+            </div>
+          </div>
+          <div class="fnos-fork-card__body">
+            <div class="fnos-setting-item">
+              <BaseSwitch v-model="snowWishAuto" label="雪乡围炉自动领取" />
             </div>
           </div>
         </section>
@@ -527,6 +613,64 @@ onMounted(() => {
           </p>
           <div class="fnos-fork-card__footer">
             <BaseButton variant="primary" size="sm" :loading="stealSaving" @click="saveStealRatio">
+              保存
+            </BaseButton>
+          </div>
+        </div>
+      </section>
+
+      <!-- 每小时随机更换头像和昵称 -->
+      <section v-if="isCoop" class="fnos-fork-card farm-card rounded-2xl p-4" data-testid="fnos-auto-disguise">
+        <div class="mb-4 flex items-start gap-3">
+          <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-900/25 dark:text-indigo-400">
+            <span class="i-carbon-user-identification text-xl" />
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+              随机换头像和昵称
+            </h4>
+            <p class="mt-0.5 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
+              定时从好友中随机提取满足等级与收偷比条件的人的头像和昵称并换上；左侧「选择账号」保持你自己的名称与头像，进入「概览」显示实时资料。
+            </p>
+          </div>
+        </div>
+
+        <div v-if="loading" class="py-4 text-center text-sm text-gray-500">
+          <span class="i-carbon-circle-dash mr-1 inline-block animate-spin align-middle" />加载中...
+        </div>
+        <div v-else class="fnos-fork-card__body">
+          <div class="fnos-setting-item">
+            <BaseSwitch v-model="autoDisguise.enabled" label="启用定时随机更换头像和昵称（关闭则不更换）" />
+          </div>
+          <div v-if="autoDisguise.enabled" class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <BaseInput
+              v-model.number="autoDisguise.intervalHours"
+              type="number"
+              label="间隔（小时）"
+              :min="0.5"
+              :max="168"
+              :step="0.5"
+            />
+            <BaseInput
+              v-model.number="autoDisguise.minLevel"
+              type="number"
+              label="好友最低等级"
+              :min="1"
+              :max="300"
+            />
+            <BaseInput
+              v-model.number="autoDisguise.maxStealRatioPercent"
+              type="number"
+              label="收偷比上限（%）"
+              :min="0"
+              :max="1000"
+            />
+          </div>
+          <div class="fnos-fork-card__footer">
+            <BaseButton v-if="autoDisguise.enabled" variant="secondary" size="sm" :loading="disguiseRunning" data-testid="fnos-auto-disguise-run" @click="runAutoDisguiseNow">
+              立即更换一次
+            </BaseButton>
+            <BaseButton variant="primary" size="sm" :loading="disguiseSaving" data-testid="fnos-auto-disguise-save" @click="saveAutoDisguise">
               保存
             </BaseButton>
           </div>
